@@ -1,75 +1,88 @@
-import { appendFileSync } from 'node:fs'
-import { createServer } from 'node:http'
-import { Model, Plugin, Provider } from '@opencode/plugin'
+import { Plugin, Provider } from '@opencode/plugin'
+import type { Context } from '@opencode/plugin/promise/plugin'
+import { mapModels } from './model-map.ts'
+import { resolveOptions } from './options.ts'
+import { createRegionStack, type RegionStack } from './runtime.ts'
 
-const PROBE = 'C:/Users/Administrator/AppData/Local/Temp/opencode/workbuddy-spike-auth.log'
+export interface SetupFactories {
+  createRegionStack?: typeof createRegionStack
+}
+
+type PluginContext = Pick<Context, 'provider' | 'options'> & {
+  log?: { warn?: (message: string) => void }
+}
+
+export async function setup(
+  ctx: PluginContext,
+  factories: SetupFactories = {},
+): Promise<() => Promise<void>> {
+  const options = resolveOptions(ctx.options)
+  const log = (message: string) => {
+    const line = `opencode-workbuddy: ${message}`
+    if (ctx.log?.warn) ctx.log.warn(line)
+    else console.warn(line)
+  }
+
+  if (options.appExecutable) {
+    process.env.WORKBUDDY_APP_EXECUTABLE = options.appExecutable
+  }
+
+  const createStack = factories.createRegionStack ?? createRegionStack
+  const stacks: RegionStack[] = []
+  for (const region of options.regions) {
+    try {
+      stacks.push(await createStack(region, options, { warn: log, error: log }))
+    } catch (error) {
+      log(
+        `${region} is unavailable: ${error instanceof Error ? error.message : String(error)}`,
+      )
+    }
+  }
+
+  const buildProviders = () =>
+    stacks
+      .filter(stack => stack.models().length > 0)
+      .map(stack => {
+        const providerID = Provider.ID.make(stack.providerID)
+        return {
+          info: {
+            ...Provider.Info.empty(providerID),
+            name: stack.region === 'cn' ? 'WorkBuddy' : 'WorkBuddy Global',
+            activation: 'enabled' as const,
+            package: '@opencode/ai/providers/openai-compatible',
+            settings: {
+              baseURL: `${stack.shim.baseUrl()}/v1`,
+              apiKey: stack.shim.token(),
+            },
+          },
+          models: mapModels(stack.models(), providerID),
+        }
+      })
+
+  const initial = buildProviders()
+  if (initial.length === 0) {
+    log('no region is signed in; no WorkBuddy provider was registered')
+  }
+  await ctx.provider.transform(editor => {
+    for (const provider of initial) editor.add(provider)
+  })
+
+  const timer = setInterval(async () => {
+    let changed = false
+    for (const stack of stacks) {
+      changed = (await stack.refresh()) || changed
+    }
+    if (changed) await ctx.provider.reload()
+  }, options.refreshMinutes * 60_000)
+  timer.unref?.()
+
+  return async () => {
+    clearInterval(timer)
+    await Promise.all(stacks.map(stack => stack.close().catch(() => undefined)))
+  }
+}
 
 export default Plugin.define({
   id: 'workbuddy',
-  async setup(ctx) {
-    const server = createServer((req, res) => {
-      appendFileSync(
-        PROBE,
-        `${req.method} ${req.url} auth=${req.headers.authorization ?? 'missing'}\n`,
-      )
-      console.log(
-        'opencode-workbuddy: spike request',
-        req.method,
-        req.url,
-        'auth=',
-        req.headers.authorization ? 'present' : 'missing',
-      )
-      if (req.method === 'GET' && req.url === '/v1/models') {
-        res.writeHead(200, { 'Content-Type': 'application/json' })
-        res.end(JSON.stringify({ object: 'list', data: [{ id: 'fake', object: 'model' }] }))
-        return
-      }
-      if (req.method === 'POST' && req.url === '/v1/chat/completions') {
-        req.resume()
-        res.writeHead(200, {
-          'Content-Type': 'text/event-stream',
-          'Cache-Control': 'no-cache',
-          Connection: 'keep-alive',
-        })
-        res.write(
-          'data: {"id":"spike","object":"chat.completion.chunk","created":0,"model":"fake","choices":[{"index":0,"delta":{"role":"assistant","content":"pong"},"finish_reason":null}]}\n\n',
-        )
-        res.write(
-          'data: {"id":"spike","object":"chat.completion.chunk","created":0,"model":"fake","choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}\n\n',
-        )
-        res.write('data: [DONE]\n\n')
-        res.end()
-        return
-      }
-      res.writeHead(404, { 'Content-Type': 'application/json' })
-      res.end(JSON.stringify({ error: { message: 'not found' } }))
-    })
-
-    await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
-    const address = server.address()
-    const port = typeof address === 'object' && address ? address.port : 0
-    console.log(`opencode-workbuddy: spike shim on http://127.0.0.1:${port}/v1`)
-
-    const providerID = Provider.ID.make('workbuddy')
-    const modelID = Model.ID.make('fake')
-    await ctx.provider.transform(editor => {
-      editor.add({
-        info: {
-          ...Provider.Info.empty(providerID),
-          name: 'WorkBuddy',
-          activation: 'enabled',
-          package: '@opencode/ai/providers/openai-compatible',
-          settings: {
-            baseURL: `http://127.0.0.1:${port}/v1`,
-            apiKey: 'spike-token',
-          },
-        },
-        models: [{ ...Model.Info.default(providerID, modelID), name: 'Fake' }],
-      })
-    })
-
-    return async () => {
-      await new Promise<void>(resolve => server.close(() => resolve()))
-    }
-  },
+  setup: ctx => setup(ctx),
 })
