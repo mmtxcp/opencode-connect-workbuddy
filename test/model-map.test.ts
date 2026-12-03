@@ -28,6 +28,16 @@ describe('mapModels', () => {
     expect(m.capabilities.tools).toBe(false)
   })
 
+  it('adds image input when the upstream supports images', () => {
+    const [m] = mapModels([{ ...base, supportsImages: true }] as never, providerID)
+    expect(m.capabilities.input).toEqual(['text', 'image'])
+  })
+
+  it('adds image input for a documented multimodal model without the flag', () => {
+    const [m] = mapModels([{ ...base, id: 'glm-5v-turbo' }] as never, providerID)
+    expect(m.capabilities.input).toEqual(['text', 'image'])
+  })
+
   it('returns an empty array for an empty roster', () => {
     expect(mapModels([], providerID)).toEqual([])
   })

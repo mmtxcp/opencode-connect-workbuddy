@@ -61,12 +61,11 @@ export async function setup(
         }
       })
 
-  const initial = buildProviders()
-  if (initial.length === 0) {
+  if (buildProviders().length === 0) {
     log('no region is signed in; no WorkBuddy provider was registered')
   }
   await ctx.provider.transform(editor => {
-    for (const provider of initial) editor.add(provider)
+    for (const provider of buildProviders()) editor.add(provider)
   })
 
   const timer = setInterval(async () => {

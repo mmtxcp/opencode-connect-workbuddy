@@ -78,4 +78,26 @@ describe('plugin setup', () => {
     expect(stacks[0].close).toHaveBeenCalled()
     expect(stacks[1].close).toHaveBeenCalled()
   })
+
+  it('rebuilds provider entries whenever the transform replays', async () => {
+    const { ctx, added } = fakeCtx()
+    const transforms: Array<(editor: any) => void> = []
+    ctx.provider.transform = async (fn: any) => {
+      transforms.push(fn)
+      fn({ add: (provider: any) => added.push(provider) })
+    }
+    let roster = [{ id: 'a', name: 'A', contextWindow: 1000, maxTokens: 100 }]
+    const stack = { ...fakeStack('cn'), models: () => roster }
+    const cleanup = await setup(ctx as never, {
+      createRegionStack: (async () => stack) as never,
+    })
+    expect(added[0].models[0].id).toBe('a')
+
+    roster = [{ id: 'b', name: 'B', contextWindow: 1000, maxTokens: 100 }]
+    added.length = 0
+    transforms[0]({ add: (provider: any) => added.push(provider) })
+
+    expect(added[0].models[0].id).toBe('b')
+    await cleanup()
+  })
 })
