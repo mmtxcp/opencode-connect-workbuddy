@@ -105,7 +105,6 @@ Create `.gitignore`:
 ```
 node_modules/
 *.log
-.opencode/
 ```
 
 - [ ] **Step 4: Write the spike plugin in `src/index.ts`**
