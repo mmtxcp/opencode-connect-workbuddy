@@ -252,19 +252,18 @@ git commit -m "feat: vendor WorkBuddy core modules"
 - Test: `test/model-map.test.ts`
 
 **Interfaces:**
-- Consumes: `WorkBuddyUpstreamModel` from `src/vendor/upstream.ts`.
+- Consumes: `WorkBuddyUpstreamModel` from `src/vendor/upstream.ts`; `Model` / `Provider` from `@opencode/plugin`.
 - Produces:
 
 ```ts
-export interface MappedModel {
-  id: string
-  name: string
-  limit: { context: number; output: number }
-  capabilities: { tools: boolean; input: Array<'text' | 'image'>; output: Array<'text'> }
-  compatibility: { reasoningField: 'reasoning_content' }
-}
-export function mapModel(model: WorkBuddyUpstreamModel): MappedModel
-export function mapModels(models: readonly WorkBuddyUpstreamModel[]): MappedModel[]
+import type { Model, Provider } from '@opencode/plugin'
+import type { WorkBuddyUpstreamModel } from './vendor/upstream.ts'
+
+export function mapModel(model: WorkBuddyUpstreamModel, providerID: Provider.ID): Model.Info
+export function mapModels(
+  models: readonly WorkBuddyUpstreamModel[],
+  providerID: Provider.ID,
+): Model.Info[]
 ```
 
 - [ ] **Step 1: Write the failing tests**
@@ -273,31 +272,33 @@ export function mapModels(models: readonly WorkBuddyUpstreamModel[]): MappedMode
 
 ```ts
 import { describe, expect, it } from 'vitest'
+import { Provider } from '@opencode/plugin'
 import { mapModels } from '../src/model-map.ts'
 
+const providerID = Provider.ID.make('workbuddy')
 const base = { id: 'glm-5.3', name: 'GLM-5.3', contextWindow: 1_000_000, maxTokens: 48_000 }
 
 describe('mapModels', () => {
   it('maps limits and reasoning field', () => {
-    const [m] = mapModels([base] as never)
+    const [m] = mapModels([base] as never, providerID)
     expect(m.limit).toEqual({ context: 1_000_000, output: 48_000 })
-    expect(m.compatibility.reasoningField).toBe('reasoning_content')
+    expect(m.compatibility?.reasoningField).toBe('reasoning_content')
   })
   it('defaults tools to true and input to text only', () => {
-    const [m] = mapModels([base] as never)
+    const [m] = mapModels([base] as never, providerID)
     expect(m.capabilities.tools).toBe(true)
     expect(m.capabilities.input).toEqual(['text'])
   })
   it('adds image input only when multimodal is true', () => {
-    const [m] = mapModels([{ ...base, multimodal: true }] as never)
+    const [m] = mapModels([{ ...base, multimodal: true }] as never, providerID)
     expect(m.capabilities.input).toEqual(['text', 'image'])
   })
   it('honors supportsToolCall false', () => {
-    const [m] = mapModels([{ ...base, supportsToolCall: false }] as never)
+    const [m] = mapModels([{ ...base, supportsToolCall: false }] as never, providerID)
     expect(m.capabilities.tools).toBe(false)
   })
   it('returns an empty array for an empty roster', () => {
-    expect(mapModels([])).toEqual([])
+    expect(mapModels([], providerID)).toEqual([])
   })
 })
 ```
