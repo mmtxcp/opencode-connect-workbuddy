@@ -29,6 +29,7 @@ function fakeStack(region: 'cn' | 'global', models?: any[]) {
     },
     refresh: async () => true,
     models: () => models ?? [{ id: 'm', name: 'M', contextWindow: 1000, maxTokens: 100 }],
+    usable: () => true,
     close,
   }
 }

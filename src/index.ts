@@ -31,7 +31,9 @@ export async function setup(
   const stacks: RegionStack[] = []
   for (const region of options.regions) {
     try {
-      stacks.push(await createStack(region, options, { warn: log, error: log }))
+      const stack = await createStack(region, options, { warn: log, error: log })
+      stacks.push(stack)
+      await stack.refresh()
     } catch (error) {
       log(
         `${region} is unavailable: ${error instanceof Error ? error.message : String(error)}`,
@@ -41,7 +43,7 @@ export async function setup(
 
   const buildProviders = () =>
     stacks
-      .filter(stack => stack.models().length > 0)
+      .filter(stack => stack.usable() && stack.models().length > 0)
       .map(stack => {
         const providerID = Provider.ID.make(stack.providerID)
         return {

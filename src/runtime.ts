@@ -22,6 +22,7 @@ export interface RegionStack {
   shim: StackShim
   refresh(): Promise<boolean>
   models(): readonly WorkBuddyUpstreamModel[]
+  usable(): boolean
   close(): Promise<void>
 }
 
@@ -69,14 +70,26 @@ export async function createRegionStack(
 
   await shim.ready
 
+  let usable = false
+
   return {
     region,
     providerID: providerIDOf(region),
     shim,
     models: () => catalog.current(),
+    usable: () => usable,
     async refresh() {
+      let credential: WorkBuddyCredential
       try {
-        const credential = await store.resolve()
+        credential = await store.resolve()
+      } catch (error) {
+        usable = false
+        logger.warn(
+          `opencode-workbuddy: ${region} has no usable sign-in: ${error instanceof Error ? error.message : String(error)}`,
+        )
+        return false
+      }
+      try {
         const read = await client.fetchModels(credential)
         if (!read.models || read.models.length === 0) {
           logger.warn(
@@ -85,6 +98,7 @@ export async function createRegionStack(
           return false
         }
         catalog.set(read.models, 'upstream', read.degraded)
+        usable = true
         return true
       } catch (error) {
         logger.warn(

@@ -41,7 +41,9 @@ describe('createRegionStack', () => {
   it('refresh writes the roster into the catalog', async () => {
     const { deps, catalog } = fakeDeps([{ id: 'm', name: 'M', contextWindow: 1000, maxTokens: 100 }])
     const stack = await createRegionStack('cn', resolveOptions({}), logger, deps)
+    expect(stack.usable()).toBe(false)
     expect(await stack.refresh()).toBe(true)
+    expect(stack.usable()).toBe(true)
     expect(catalog.set).toHaveBeenCalled()
     await stack.close()
   })
@@ -55,6 +57,7 @@ describe('createRegionStack', () => {
     })
     const stack = await createRegionStack('cn', resolveOptions({}), logger, deps)
     expect(await stack.refresh()).toBe(false)
+    expect(stack.usable()).toBe(false)
     expect(logger.warn).toHaveBeenCalled()
     await stack.close()
   })
