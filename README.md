@@ -28,13 +28,14 @@
 
 配置保存后 OpenCode 会自动重载；若没有生效，执行 `opencode service restart`。
 
-开发本插件时需要先安装依赖：
+开发本插件时需要先安装依赖并重新构建：
 
 ```bash
 npm install
+npm run build
 ```
 
-运行时不需要 `node_modules`，宿主会解析 `@opencode/plugin`。
+仓库已包含构建好的 `dist/index.js`；**运行时不需要 `node_modules`**，也不会读取 `src/`。把插件目录复制到另一台机器时，目标机器仍需：安装并登录 WorkBuddy（或配置 `authFile`）、修改配置里的绝对路径、OpenCode 为 2.4.3+。
 
 ## 使用
 
