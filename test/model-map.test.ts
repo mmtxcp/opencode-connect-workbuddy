@@ -41,4 +41,19 @@ describe('mapModels', () => {
   it('returns an empty array for an empty roster', () => {
     expect(mapModels([], providerID)).toEqual([])
   })
+
+  it('appends the credit multiplier to the display name', () => {
+    const [m] = mapModels([{ ...base, creditMultiplier: 0.29 }] as never, providerID)
+    expect(m.name).toBe('GLM-5.3 · 0.29x')
+  })
+
+  it('marks a zero multiplier as free', () => {
+    const [m] = mapModels([{ ...base, creditMultiplier: 0 }] as never, providerID)
+    expect(m.name).toBe('GLM-5.3 · 免费')
+  })
+
+  it('keeps the plain name when the multiplier is absent', () => {
+    const [m] = mapModels([base] as never, providerID)
+    expect(m.name).toBe('GLM-5.3')
+  })
 })

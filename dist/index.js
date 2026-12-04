@@ -79,13 +79,19 @@ function imageDefaultFor(info) {
 }
 
 // src/model-map.ts
+function creditLabel(value) {
+  if (value === void 0 || !Number.isFinite(value)) return void 0;
+  if (value === 0) return "\u514D\u8D39";
+  return `${Number(value.toFixed(2))}x`;
+}
 function mapModel(model, providerID) {
   const id = Model.ID.make(model.id);
   const base = Model.Info.default(providerID, id);
   const supportsImages = model.multimodal === true || imageDefaultFor({ id: model.id, supportsImages: model.supportsImages });
+  const credit = creditLabel(model.creditMultiplier);
   return {
     ...base,
-    name: model.name,
+    name: credit ? `${model.name} \xB7 ${credit}` : model.name,
     limit: {
       context: model.contextWindow,
       output: model.maxTokens
