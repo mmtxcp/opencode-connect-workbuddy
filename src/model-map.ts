@@ -7,7 +7,6 @@ export function mapModel(model: WorkBuddyUpstreamModel, providerID: Provider.ID)
   const base = Model.Info.default(providerID, id)
   const supportsImages =
     model.multimodal === true ||
-    model.supportsImages === true ||
     imageDefaultFor({ id: model.id, supportsImages: model.supportsImages })
   return {
     ...base,

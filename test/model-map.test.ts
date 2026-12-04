@@ -28,9 +28,9 @@ describe('mapModels', () => {
     expect(m.capabilities.tools).toBe(false)
   })
 
-  it('adds image input when the upstream supports images', () => {
+  it('does not trust the upstream flag alone for an undocumented model', () => {
     const [m] = mapModels([{ ...base, supportsImages: true }] as never, providerID)
-    expect(m.capabilities.input).toEqual(['text', 'image'])
+    expect(m.capabilities.input).toEqual(['text'])
   })
 
   it('adds image input for a documented multimodal model without the flag', () => {
