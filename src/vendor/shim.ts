@@ -1730,14 +1730,36 @@ export function createWorkBuddyShim(options: WorkBuddyShimOptions): WorkBuddyShi
    * client refuses the assigned one — so every consumer can keep resolving
    * `baseUrl()` exactly as before, with no invalidation or rebuild step. A
    * genuine bind failure still rejects, the one behaviour the caller relies on.
+   *
+   * Local extension (opencode-workbuddy): a configured fixed port is best-effort.
+   * Another OpenCode instance (CLI, OpenChamber server, --standalone) can hold
+   * the same port; in that case fall back to a random loopback port so this
+   * instance still registers its provider instead of dropping the region.
    */
-  const ready = listenOnClientReachablePort({
-    server,
-    clientRefuses: clientRefusesPort,
-    logger,
-    cancelled: () => disposed,
-    ...(options.port === undefined ? {} : { port: options.port }),
-  }).catch((error: unknown) => {
+  const listenWith = (port: number | undefined) =>
+    listenOnClientReachablePort({
+      server,
+      clientRefuses: clientRefusesPort,
+      logger,
+      cancelled: () => disposed,
+      ...(port === undefined ? {} : { port }),
+    })
+
+  const ready = (async () => {
+    if (options.port === undefined) {
+      await listenWith(undefined)
+      return
+    }
+    try {
+      await listenWith(options.port)
+    } catch (error: unknown) {
+      const message = error instanceof Error ? error.message : String(error)
+      logger?.warn(
+        `dsh-connect-workbuddy: fixed port ${options.port} is unavailable (${message}); falling back to a random loopback port`,
+      )
+      await listenWith(undefined)
+    }
+  })().catch((error: unknown) => {
     // Re-rolled into the same contract the old `once('error', reject)` had, but
     // logged first: `index.ts` awaits these in a `Promise.all` with no catch of
     // its own, so a bare rejection would be easy to miss in the console.

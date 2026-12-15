@@ -8119,13 +8119,28 @@ function createWorkBuddyShim(options) {
   server.on("error", (error) => {
     if (server.listening) logger?.error("dsh-connect-workbuddy: loopback listener error", error);
   });
-  const ready = listenOnClientReachablePort({
+  const listenWith = (port) => listenOnClientReachablePort({
     server,
     clientRefuses: clientRefusesPort,
     logger,
     cancelled: () => disposed,
-    ...options.port === void 0 ? {} : { port: options.port }
-  }).catch((error) => {
+    ...port === void 0 ? {} : { port }
+  });
+  const ready = (async () => {
+    if (options.port === void 0) {
+      await listenWith(void 0);
+      return;
+    }
+    try {
+      await listenWith(options.port);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      logger?.warn(
+        `dsh-connect-workbuddy: fixed port ${options.port} is unavailable (${message}); falling back to a random loopback port`
+      );
+      await listenWith(void 0);
+    }
+  })().catch((error) => {
     logger?.error("dsh-connect-workbuddy: loopback listener failed to start", error);
     throw error;
   });

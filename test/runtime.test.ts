@@ -84,6 +84,30 @@ describe('createRegionStack', () => {
     await stack.close()
   })
 
+  it('falls back to a random port when the fixed port is already taken', async () => {
+    const blocker = createServer()
+    await new Promise<void>(resolve => blocker.listen(0, '127.0.0.1', resolve))
+    const taken = (blocker.address() as { port: number }).port
+    logger.warn.mockClear()
+    try {
+      const { deps } = fakeDeps([{ id: 'm', name: 'M', contextWindow: 1000, maxTokens: 100 }])
+      const stack = await createRegionStack(
+        'cn',
+        resolveOptions({ regions: ['cn'], listenPorts: { cn: taken } }, {}),
+        logger,
+        deps,
+      )
+      expect(stack.shim.baseUrl()).not.toBe(`http://127.0.0.1:${taken}`)
+      expect(stack.shim.baseUrl()).toMatch(/^http:\/\/127\.0\.0\.1:\d+$/)
+      expect(logger.warn).toHaveBeenCalled()
+      expect(await stack.refresh()).toBe(true)
+      expect(stack.usable()).toBe(true)
+      await stack.close()
+    } finally {
+      await new Promise<void>(resolve => blocker.close(() => resolve()))
+    }
+  })
+
   it('refresh keeps the previous roster when the upstream returns an empty list', async () => {
     const { deps, catalog } = fakeDeps([])
     deps.createClient = () => ({
