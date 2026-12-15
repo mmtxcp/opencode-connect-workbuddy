@@ -139,7 +139,19 @@ function readAuthFile(value) {
   }
   return result;
 }
-function resolveOptions(raw) {
+function readListenPorts(value) {
+  if (!value || typeof value !== "object") return {};
+  const raw = value;
+  const result = {};
+  for (const region of ALL_REGIONS) {
+    const port = raw[region];
+    if (typeof port === "number" && Number.isInteger(port) && port >= 1 && port <= 65535) {
+      result[region] = port;
+    }
+  }
+  return result;
+}
+function resolveOptions(raw, env = process.env) {
   const input = raw && typeof raw === "object" ? raw : {};
   const selected = Array.isArray(input.regions) ? input.regions.filter(isRegion) : [];
   const regions = selected.length > 0 ? [...new Set(selected)] : [...ALL_REGIONS];
@@ -149,11 +161,16 @@ function resolveOptions(raw) {
     regions,
     refreshMinutes: minutes,
     authFile: readAuthFile(input.authFile),
-    channelPerturbation: perturbation
+    channelPerturbation: perturbation,
+    listenPorts: readListenPorts(input.listenPorts)
   };
   if (typeof input.appExecutable === "string" && input.appExecutable.trim() !== "") {
     resolved.appExecutable = input.appExecutable.trim();
   }
+  const configuredToken = typeof input.apiToken === "string" ? input.apiToken.trim() : "";
+  const envToken = typeof env.WORKBUDDY_API_TOKEN === "string" ? env.WORKBUDDY_API_TOKEN.trim() : "";
+  if (configuredToken !== "") resolved.apiToken = configuredToken;
+  else if (envToken !== "") resolved.apiToken = envToken;
   return resolved;
 }
 
@@ -8006,7 +8023,7 @@ function isBadPortRefusal(error) {
   }
   return false;
 }
-function listenOnce(server) {
+function listenOnce(server, port = 0) {
   return new Promise((resolve5, reject) => {
     const settle = () => {
       server.off("listening", onListening);
@@ -8028,19 +8045,25 @@ function listenOnce(server) {
     server.once("listening", onListening);
     server.once("error", onError);
     server.once("close", onClose);
-    server.listen(0, "127.0.0.1");
+    server.listen(port, "127.0.0.1");
   });
 }
 function closeOnce(server) {
   return new Promise((resolve5) => server.close(() => resolve5()));
 }
 async function listenOnClientReachablePort(options) {
-  const { server, clientRefuses, logger, cancelled } = options;
+  const { server, clientRefuses, logger, cancelled, port: fixedPort } = options;
   for (let attempt = 1; ; attempt++) {
     if (cancelled?.() === true) return;
-    await listenOnce(server);
+    await listenOnce(server, fixedPort ?? 0);
     const address = server.address();
     const port = address === null || typeof address === "string" ? void 0 : address.port;
+    if (fixedPort !== void 0) {
+      if (port !== void 0 && await clientRefuses(port)) {
+        logger?.warn(`dsh-connect-workbuddy: fixed port ${port} is on the HTTP client's refused list; serving on it anyway`);
+      }
+      return;
+    }
     if (port === void 0 || !await clientRefuses(port)) return;
     if (attempt >= PORT_ROLL_LIMIT) {
       logger?.warn(
@@ -8075,7 +8098,7 @@ function createWorkBuddyShim(options) {
     const value = typeof raw === "string" ? raw : Array.isArray(raw) ? raw[0] : void 0;
     return value === void 0 ? void 0 : conversationIdFromSessionId(value);
   };
-  const SHARED_SECRET = randomBytes4(32).toString("base64url");
+  const SHARED_SECRET = options.token !== void 0 && options.token !== "" ? options.token : randomBytes4(32).toString("base64url");
   let channelNeedsPerturbation = false;
   function bearerOk(req) {
     const header = req.headers.authorization;
@@ -8100,7 +8123,8 @@ function createWorkBuddyShim(options) {
     server,
     clientRefuses: clientRefusesPort,
     logger,
-    cancelled: () => disposed
+    cancelled: () => disposed,
+    ...options.port === void 0 ? {} : { port: options.port }
   }).catch((error) => {
     logger?.error("dsh-connect-workbuddy: loopback listener failed to start", error);
     throw error;
@@ -8503,7 +8527,9 @@ async function createRegionStack(region, options, logger, deps = {}) {
     client,
     catalog,
     logger,
-    channelPerturbation: options.channelPerturbation
+    channelPerturbation: options.channelPerturbation,
+    ...options.listenPorts[region] === void 0 ? {} : { port: options.listenPorts[region] },
+    ...options.apiToken === void 0 ? {} : { token: options.apiToken }
   });
   await shim.ready;
   let usable = false;
@@ -8592,6 +8618,9 @@ async function setup(ctx, factories = {}) {
   await ctx.provider.transform((editor) => {
     for (const provider of buildProviders()) editor.add(provider);
   });
+  for (const stack of stacks) {
+    if (stack.usable()) log(`${stack.region} endpoint: ${stack.shim.baseUrl()}/v1`);
+  }
   const timer = setInterval(async () => {
     let changed = false;
     for (const stack of stacks) {

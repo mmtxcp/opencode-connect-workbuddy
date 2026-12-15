@@ -6,6 +6,8 @@ export interface ResolvedOptions {
   authFile: Partial<Record<Region, string>>
   appExecutable?: string
   channelPerturbation: 'off' | 'failure' | 'always'
+  listenPorts: Partial<Record<Region, number>>
+  apiToken?: string
 }
 
 const ALL_REGIONS: Region[] = ['cn', 'global']
@@ -29,7 +31,23 @@ function readAuthFile(value: unknown): Partial<Record<Region, string>> {
   return result
 }
 
-export function resolveOptions(raw: unknown): ResolvedOptions {
+function readListenPorts(value: unknown): Partial<Record<Region, number>> {
+  if (!value || typeof value !== 'object') return {}
+  const raw = value as Record<string, unknown>
+  const result: Partial<Record<Region, number>> = {}
+  for (const region of ALL_REGIONS) {
+    const port = raw[region]
+    if (typeof port === 'number' && Number.isInteger(port) && port >= 1 && port <= 65535) {
+      result[region] = port
+    }
+  }
+  return result
+}
+
+export function resolveOptions(
+  raw: unknown,
+  env: Record<string, string | undefined> = process.env,
+): ResolvedOptions {
   const input = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {}
 
   const selected = Array.isArray(input.regions)
@@ -54,11 +72,17 @@ export function resolveOptions(raw: unknown): ResolvedOptions {
     refreshMinutes: minutes,
     authFile: readAuthFile(input.authFile),
     channelPerturbation: perturbation,
+    listenPorts: readListenPorts(input.listenPorts),
   }
 
   if (typeof input.appExecutable === 'string' && input.appExecutable.trim() !== '') {
     resolved.appExecutable = input.appExecutable.trim()
   }
+
+  const configuredToken = typeof input.apiToken === 'string' ? input.apiToken.trim() : ''
+  const envToken = typeof env.WORKBUDDY_API_TOKEN === 'string' ? env.WORKBUDDY_API_TOKEN.trim() : ''
+  if (configuredToken !== '') resolved.apiToken = configuredToken
+  else if (envToken !== '') resolved.apiToken = envToken
 
   return resolved
 }

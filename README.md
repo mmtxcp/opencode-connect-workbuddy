@@ -47,6 +47,38 @@ npm run build
 
 启动时插件会为每个已登录区域启动一个只监听 `127.0.0.1` 的本地转发服务，并把模型目录注册给 OpenCode。目录每 5 分钟刷新一次。
 
+## 在其他 agent 中使用
+
+默认情况下，本地转发服务只监听 `127.0.0.1` 的随机端口，API key 每次启动随机生成，只在 OpenCode 运行时存在。如果想让其他支持 OpenAI 兼容接口的 agent（脚本、其他 CLI 或客户端）稳定使用，配置固定端口与固定 API key：
+
+```jsonc
+{
+  "plugins": [
+    {
+      "package": "D:/source/opensource/workspace/opencode-workbuddy",
+      "options": {
+        "listenPorts": { "cn": 18765, "global": 18766 },
+        "apiToken": "请换成一个足够长的随机串"
+      }
+    }
+  ]
+}
+```
+
+也可以把 key 放在环境变量里，配置中不写 `apiToken`：`WORKBUDDY_API_TOKEN`。
+
+其他 agent 侧的配置：
+
+- `baseURL`：`http://127.0.0.1:18765/v1`（国内版）或 `http://127.0.0.1:18766/v1`（国际版）
+- `apiKey`：上面的 `apiToken`
+- `model`：使用 `GET /v1/models` 返回的模型 id（如 `glm-5.4`），**不要**带 `workbuddy/` 前缀；该前缀只在 OpenCode 内部使用
+
+注意：
+
+- 服务只监听回环地址，不要把端口暴露到公网。
+- OpenCode 需要保持运行；插件关闭时本地服务随之关闭。
+- 固定端口被占用时该区域不会注册，日志会记录原因。
+
 ## 配置
 
 ```jsonc
@@ -73,6 +105,8 @@ npm run build
 | `authFile` | 自动探测 | 覆盖某个区域的 auth 文件路径 |
 | `appExecutable` | 自动探测 | WorkBuddy 可执行文件路径，用于解密新版加密凭据 |
 | `channelPerturbation` | `"failure"` | 上游渠道指纹规避策略，透传参考实现 |
+| `listenPorts` | 随机端口 | 为区域固定回环端口，如 `{"cn": 18765}`；未配置的区域仍使用随机端口 |
+| `apiToken` | 每次启动随机 | 固定 API key，所有区域共用；未配置时读取环境变量 `WORKBUDDY_API_TOKEN` |
 
 环境变量 `WORKBUDDY_AUTH_FILE` 与 `WORKBUDDY_APP_EXECUTABLE` 也可作为兜底。
 

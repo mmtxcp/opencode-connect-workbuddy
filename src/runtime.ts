@@ -66,6 +66,8 @@ export async function createRegionStack(
     catalog,
     logger,
     channelPerturbation: options.channelPerturbation,
+    ...(options.listenPorts[region] === undefined ? {} : { port: options.listenPorts[region] }),
+    ...(options.apiToken === undefined ? {} : { token: options.apiToken }),
   })
 
   await shim.ready

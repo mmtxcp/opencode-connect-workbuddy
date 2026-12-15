@@ -121,6 +121,17 @@ export interface WorkBuddyShimOptions {
   catalog: WorkBuddyCatalog
   logger?: ShimLogger
   /**
+   * Local extension (opencode-workbuddy): bind this loopback port instead of a
+   * random one, so another agent can be configured with a stable baseURL.
+   */
+  port?: number
+  /**
+   * Local extension (opencode-workbuddy): use this bearer instead of the
+   * per-process random one, so another agent can be configured with a stable
+   * API key.
+   */
+  token?: string
+  /**
    * When to perturb scanned messages with invisible characters.
    *
    * `off` keeps the ordinary fail-then-rescue ladder; `failure` (the default)
@@ -1519,7 +1530,7 @@ export function isBadPortRefusal(error: unknown): boolean {
  * pending forever, wedging plugin unload. Resolving there is deliberate:
  * disposal is a satisfied end state, not a startup failure.
  */
-function listenOnce(server: Server): Promise<void> {
+function listenOnce(server: Server, port = 0): Promise<void> {
   return new Promise<void>((resolve, reject) => {
     const settle = (): void => {
       server.off('listening', onListening)
@@ -1534,7 +1545,7 @@ function listenOnce(server: Server): Promise<void> {
     server.once('listening', onListening)
     server.once('error', onError)
     server.once('close', onClose)
-    server.listen(0, '127.0.0.1')
+    server.listen(port, '127.0.0.1')
   })
 }
 
@@ -1568,16 +1579,24 @@ export async function listenOnClientReachablePort(options: {
   logger?: ShimLogger | undefined
   /** Whether the shim was disposed while the listener was still starting. */
   cancelled?: (() => boolean) | undefined
+  /** Local extension (opencode-workbuddy): bind this port and never re-roll it. */
+  port?: number | undefined
 }): Promise<void> {
-  const { server, clientRefuses, logger, cancelled } = options
+  const { server, clientRefuses, logger, cancelled, port: fixedPort } = options
   for (let attempt = 1; ; attempt++) {
     // Checked at the top of each pass: the probe below is the only long await,
     // so a dispose that lands during it is caught here, before the listener is
     // brought back up with nothing left to close it.
     if (cancelled?.() === true) return
-    await listenOnce(server)
+    await listenOnce(server, fixedPort ?? 0)
     const address = server.address()
     const port = address === null || typeof address === 'string' ? undefined : address.port
+    if (fixedPort !== undefined) {
+      if (port !== undefined && await clientRefuses(port)) {
+        logger?.warn(`dsh-connect-workbuddy: fixed port ${port} is on the HTTP client's refused list; serving on it anyway`)
+      }
+      return
+    }
     // A unix socket cannot come out of a TCP listen, but if there is no port to
     // judge there is also nothing to re-roll — serve what we have.
     if (port === undefined || !(await clientRefuses(port))) return
@@ -1639,7 +1658,9 @@ export function createWorkBuddyShim(options: WorkBuddyShimOptions): WorkBuddyShi
   // as the OpenAI apiKey, which pi-ai sends as `Authorization: Bearer ...`.
   // The shim never forwards it upstream — the real credential comes from the
   // store. A local attacker who can hit the port still cannot forge this.
-  const SHARED_SECRET = randomBytes(32).toString('base64url')
+  const SHARED_SECRET = options.token !== undefined && options.token !== ''
+    ? options.token
+    : randomBytes(32).toString('base64url')
 
   /**
    * Whether this process's prompts have been PROVEN to need the invisible
@@ -1715,6 +1736,7 @@ export function createWorkBuddyShim(options: WorkBuddyShimOptions): WorkBuddyShi
     clientRefuses: clientRefusesPort,
     logger,
     cancelled: () => disposed,
+    ...(options.port === undefined ? {} : { port: options.port }),
   }).catch((error: unknown) => {
     // Re-rolled into the same contract the old `once('error', reject)` had, but
     // logged first: `index.ts` awaits these in a `Promise.all` with no catch of

@@ -67,6 +67,9 @@ export async function setup(
   await ctx.provider.transform(editor => {
     for (const provider of buildProviders()) editor.add(provider)
   })
+  for (const stack of stacks) {
+    if (stack.usable()) log(`${stack.region} endpoint: ${stack.shim.baseUrl()}/v1`)
+  }
 
   const timer = setInterval(async () => {
     let changed = false

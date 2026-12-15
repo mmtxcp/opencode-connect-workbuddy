@@ -1,3 +1,4 @@
+import { createServer } from 'node:http'
 import { describe, expect, it, vi } from 'vitest'
 import { createRegionStack } from '../src/runtime.ts'
 import { resolveOptions } from '../src/options.ts'
@@ -59,6 +60,27 @@ describe('createRegionStack', () => {
     expect(await stack.refresh()).toBe(false)
     expect(stack.usable()).toBe(false)
     expect(logger.warn).toHaveBeenCalled()
+    await stack.close()
+  })
+
+  it('uses a configured port and apiToken when provided', async () => {
+    const probe = createServer()
+    await new Promise<void>(resolve => probe.listen(0, '127.0.0.1', resolve))
+    const port = (probe.address() as { port: number }).port
+    await new Promise<void>(resolve => probe.close(() => resolve()))
+
+    const { deps } = fakeDeps([{ id: 'm', name: 'M', contextWindow: 1000, maxTokens: 100 }])
+    const stack = await createRegionStack(
+      'cn',
+      resolveOptions(
+        { regions: ['cn'], listenPorts: { cn: port }, apiToken: 'fixed-key' },
+        {},
+      ),
+      logger,
+      deps,
+    )
+    expect(stack.shim.baseUrl()).toBe(`http://127.0.0.1:${port}`)
+    expect(stack.shim.token()).toBe('fixed-key')
     await stack.close()
   })
 
