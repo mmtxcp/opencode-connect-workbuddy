@@ -1,6 +1,6 @@
 # Third-Party Notices
 
-## dsh-connect-workbuddy
+## Direct source
 
 `src/vendor/**` is derived from:
 
@@ -20,14 +20,34 @@ queue.ts shim.ts temp-files.ts turing-sdk.ts upstream.ts video-gen.ts
 windows-acl.ts
 ```
 
-Changes made in this project: files were copied without behavior changes; import paths and TypeScript settings were adjusted only as needed to compile in this repository.
+Not ported: `adapter.ts`, `index.ts`, `web-status.ts`, `channel-continue.ts`, and `src/client/**` (DSH/pi-ai specific).
 
-### MIT License
+## Upstream projects referenced by the ported code
+
+The upstream source files carry these attributions, which apply to the corresponding parts of `src/vendor/**`:
+
+| Project | Source | License | Copyright |
+| --- | --- | --- | --- |
+| `dsh-workbuddy-connect` | https://github.com/corrinehu/dsh-workbuddy-connect | MIT | Copyright (c) 2026 Corrine Hu |
+| `dsh-connect-trae` | https://github.com/dingminhua/dsh-connect-trae | MIT | Copyright (c) 2026 LaoDing |
+| `workbuddy2api` (DSML parser) | https://github.com/hawklithm/workbuddy2api | MIT | Copyright (c) 2026 Mayer |
+| `workbuddy2api` | https://github.com/Sliverkiss/workbuddy2api | MIT | Copyright belongs to its author; the upstream notice records no copyright line |
+
+Where the code comes from:
+
+- `auth.ts`, `shim.ts`, `upstream.ts`, `catalog.ts` and related connection modules: WorkBuddy credential discovery, wire protocol, loopback shim hardening and provider plumbing, following `corrinehu/dsh-workbuddy-connect`.
+- `catalog.ts`: model-management split between the last refreshed catalog and user selection, following `dingminhua/dsh-connect-trae`.
+- `dsml-recovery.ts`: TypeScript port of `src/codebuddy_proxy/dsml_parser.py` from `hawklithm/workbuddy2api` (tag scanner, ignored-region handling, parameter parser, streaming buffer).
+- `upstream.ts`: WorkBuddy upstream wire behavior (`copilot.tencent.com`) referenced from `Sliverkiss/workbuddy2api`.
+
+Changes made in this project: the files were copied from `dsh-connect-workbuddy` without behavior changes; import paths and TypeScript build settings were adjusted only as needed to compile and run in OpenCode. The prebuilt `dist/index.js` bundles these files.
+
+## MIT License
+
+The following license text applies to all projects listed above. The copyright notices of each project are stated in the sections above.
 
 ```
 MIT License
-
-Copyright (c) 2026 LaoDing
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal

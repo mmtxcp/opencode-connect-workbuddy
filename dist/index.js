@@ -1,3 +1,12 @@
+/*! opencode-workbuddy
+ * Portions derived from dingminhua/dsh-connect-workbuddy (MIT, Copyright (c) 2026 LaoDing),
+ * corrinehu/dsh-workbuddy-connect (MIT, Copyright (c) 2026 Corrine Hu),
+ * dingminhua/dsh-connect-trae (MIT, Copyright (c) 2026 LaoDing),
+ * hawklithm/workbuddy2api (MIT, Copyright (c) 2026 Mayer),
+ * Sliverkiss/workbuddy2api (MIT).
+ * Full notices: THIRD_PARTY_NOTICES.md
+ */
+
 // src/index.ts
 import { Plugin, Provider } from "@opencode/plugin";
 

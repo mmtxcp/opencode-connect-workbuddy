@@ -107,4 +107,4 @@ region global: auth=missing refresh=skipped reason=...
 
 ## 许可
 
-本项目使用 MIT 许可。`src/vendor/**` 来自 `dingminhua/dsh-connect-workbuddy`（MIT），详见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
+本项目使用 MIT 许可。`src/vendor/**` 与 `dist/index.js` 包含来自以下项目的代码或衍生实现：`dingminhua/dsh-connect-workbuddy`、`corrinehu/dsh-workbuddy-connect`、`dingminhua/dsh-connect-trae`、`hawklithm/workbuddy2api`、`Sliverkiss/workbuddy2api`。各项目的版权行与 MIT 许可全文见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
