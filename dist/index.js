@@ -82,9 +82,16 @@ var ROUTER_MODEL_IDS = /* @__PURE__ */ new Set(["auto", "default-model"]);
 function isRouterModelId(modelId) {
   return ROUTER_MODEL_IDS.has(modelId);
 }
+function nativeModalityOf(modelId) {
+  if (isRouterModelId(modelId)) return "router";
+  const exact = NATIVE_MODALITY_BY_MODEL_ID[modelId];
+  if (exact !== void 0) return exact;
+  if (modelId.startsWith("hy4")) return "multimodal";
+  return "unknown";
+}
 function imageDefaultFor(info) {
   if (info.supportsImages === false) return false;
-  return NATIVE_MODALITY_BY_MODEL_ID[info.id] === "multimodal";
+  return nativeModalityOf(info.id) === "multimodal";
 }
 
 // src/model-map.ts
@@ -176,56 +183,62 @@ function resolveOptions(raw, env = process.env) {
 
 // src/vendor/catalog.ts
 var FALLBACK_WORKBUDDY_MODELS = [
-  { id: "hy3", name: "Hy3", contextWindow: 192e3, maxTokens: 64e3 },
-  { id: "glm-5v-turbo", name: "GLM-5v-Turbo", contextWindow: 2e5, maxTokens: 64e3 },
-  { id: "glm-5.3", name: "GLM-5.3", contextWindow: 1e6, maxTokens: 48e3 },
-  { id: "glm-5.2", name: "GLM-5.2", contextWindow: 1e6, maxTokens: 48e3 },
-  { id: "glm-5.1", name: "GLM-5.1", contextWindow: 2e5, maxTokens: 48e3 },
-  { id: "minimax-m3", name: "MiniMax-M3", contextWindow: 512e3, maxTokens: 128e3 },
+  { id: "hy4std", name: "Hy4", contextWindow: 96e4, maxTokens: 64e3 },
+  { id: "hy4flash-free", name: "Hy4 flash", contextWindow: 96e4, maxTokens: 64e3 },
+  { id: "hy4flash", name: "Hy4 flash", contextWindow: 96e4, maxTokens: 64e3 },
+  { id: "minimax-m4", name: "MiniMax-M4", contextWindow: 1e6, maxTokens: 128e3 },
+  { id: "deepseek-v4.1-flash", name: "DeepSeek-V4.1-Flash", contextWindow: 1e6, maxTokens: 128e3 },
+  { id: "glm-5.4", name: "GLM-5.4", contextWindow: 1e6, maxTokens: 32768 },
+  { id: "glm-5.3", name: "GLM-5.3", contextWindow: 1e6, maxTokens: 64e3 },
+  { id: "glm-5.3-flash", name: "GLM-5.3-Flash", contextWindow: 1e6, maxTokens: 131072 },
+  { id: "glm-5.2", name: "GLM-5.2", contextWindow: 1e6, maxTokens: 64e3 },
+  { id: "space-bunny", name: "Space-Bunny", contextWindow: 1e6, maxTokens: 128e3 },
+  { id: "minimax-m3.1-flash", name: "MiniMax-M3.1-Flash", contextWindow: 1e6, maxTokens: 128e3 },
+  { id: "kimi-k3.1-pro", name: "Kimi-K3.1-Pro", contextWindow: 1e6, maxTokens: 32e3 },
   { id: "kimi-k3-1", name: "Kimi-K3", contextWindow: 1e6, maxTokens: 32e3 },
-  { id: "kimi-k2.7", name: "Kimi-K2.7-Code", contextWindow: 256e3, maxTokens: 32e3 },
-  { id: "kimi-k2.6", name: "Kimi-K2.6", contextWindow: 256e3, maxTokens: 32e3 },
-  { id: "deepseek-v4-flash", name: "Deepseek-V4-Flash", contextWindow: 1e6, maxTokens: 5e4 },
-  { id: "deepseek-v4-pro", name: "Deepseek-V4-Pro", contextWindow: 1e6, maxTokens: 5e4 }
+  { id: "kimi-k2.8-preview", name: "Kimi-K2.8-Preview", contextWindow: 1e6, maxTokens: 64e3 },
+  { id: "deepseek-v4-pro", name: "DeepSeek-V4-Pro", contextWindow: 1e6, maxTokens: 128e3 },
+  { id: "step-5", name: "Step-5", contextWindow: 1e6, maxTokens: 64e3 },
+  { id: "mimo-v2.6-pro", name: "Xiaomi MiMo-V2.6-Pro", contextWindow: 1e6, maxTokens: 128e3 }
 ];
 var FALLBACK_WORKBUDDY_MODELS_GLOBAL = [
-  // `default-model` is deliberately ABSENT: it is the international gateway's
-  // `auto` router (name "Auto", `isDefault: true`, no declared `credits`), and
-  // `ROUTER_MODEL_IDS` drops it from the live roster. This list must agree —
-  // shipping it here would reintroduce the row on the offline path only, which
-  // is the one place nobody looks. See `src/native-modality.ts`.
   { id: "fast-model", name: "Fast", contextWindow: 2e5, maxTokens: 32e3 },
   { id: "balanced-model", name: "Balanced", contextWindow: 256e3, maxTokens: 32e3 },
   { id: "primary-model", name: "Primary", contextWindow: 272e3, maxTokens: 72e3 },
-  { id: "deep-model", name: "Deep", contextWindow: 176e3, maxTokens: 24e3 },
-  // `deepseek-v4.1-flash` is a CLI-channel row: the 2026-11-06 two-document
-  // measurement (see `mergeModelRosters` in `src/upstream.ts`) lists it under
-  // CLI-only, while the app channel publishes the same DISPLAY NAME under the
-  // separate id `deepseek-v4.1-flash-sg`. An earlier version of this comment
-  // said the opposite and cited the free flag as the reason to read the app
-  // channel — that is backwards: the app channel is read for its own-only rows
-  // (`hy4free` / `hy4std` / `max-model`), and the plugin chats as the CLI agent,
-  // so the CLI document is the one whose prices settle (issue #292).
-  //
-  // Its rate is NOT pinned here: the reporter measured it billing real credits
-  // while the channel still advertised x0.00 (issue #214), so a captured
-  // "free" is the most expensive thing this table could claim. The card's
-  // `x0.00` is the CLI document's CURRENT answer, not a value from this table.
-  { id: "deepseek-v4.1-flash", name: "Deepseek-V4.1-Flash", contextWindow: 1e6, maxTokens: 128e3 },
-  { id: "gpt-6-astra", name: "GPT-6-Astra", contextWindow: 1e6, maxTokens: 128e3 },
-  { id: "hy4-preview", name: "Hy4 preview", contextWindow: 1e6, maxTokens: 64e3 },
+  { id: "hy4-preview", name: "Hy4 Preview", contextWindow: 1e6, maxTokens: 64e3 },
   { id: "hy3", name: "Hy3", contextWindow: 192e3, maxTokens: 64e3 },
+  { id: "deepseek-v4.1-flash", name: "DeepSeek-V4.1-Flash", contextWindow: 1e6, maxTokens: 128e3 },
+  { id: "deepseek-v4.1-flash-sg", name: "DeepSeek-V4.1-Flash", contextWindow: 1e6, maxTokens: 128e3 },
+  { id: "gpt-6-astra", name: "GPT-6-Astra", contextWindow: 1e6, maxTokens: 128e3 },
+  { id: "gpt-6.1-sol", name: "GPT-6.1-Sol", contextWindow: 1e6, maxTokens: 128e3 },
+  { id: "gpt-6-sol", name: "GPT-6-Sol", contextWindow: 1e6, maxTokens: 128e3 },
+  { id: "gpt-6-luna", name: "GPT-6-Luna", contextWindow: 1e6, maxTokens: 128e3 },
   { id: "gpt-5.6-sol", name: "GPT-5.6-Sol", contextWindow: 1e6, maxTokens: 128e3 },
   { id: "gpt-5.6-terra", name: "GPT-5.6-Terra", contextWindow: 1e6, maxTokens: 128e3 },
   { id: "gpt-5.6-luna", name: "GPT-5.6-Luna", contextWindow: 1e6, maxTokens: 128e3 },
   { id: "gpt-5.5", name: "GPT-5.5", contextWindow: 1e6, maxTokens: 128e3 },
   { id: "gpt-5.4", name: "GPT-5.4", contextWindow: 272e3, maxTokens: 72e3 },
-  { id: "gpt-5.3-codex", name: "GPT-5.3-Codex", contextWindow: 272e3, maxTokens: 72e3 },
-  { id: "gemini-3.5-flash", name: "Gemini-3.5-Flash", contextWindow: 1e6, maxTokens: 65536 },
+  { id: "grok-4.7", name: "Grok-4.7", contextWindow: 5e5, maxTokens: 128e3 },
+  { id: "gemini-3.8-flash", name: "Gemini-3.8-Flash", contextWindow: 1e6, maxTokens: 65536 },
+  { id: "glm-5.3-flash", name: "GLM-5.3-Flash", contextWindow: 1e6, maxTokens: 32e3 },
   { id: "glm-5.3", name: "GLM-5.3", contextWindow: 1e6, maxTokens: 48e3 },
   { id: "glm-5.2", name: "GLM-5.2", contextWindow: 1e6, maxTokens: 48e3 },
+  { id: "minimax-m3.1-flash", name: "MiniMax-M3.1-Flash", contextWindow: 1e6, maxTokens: 128e3 },
+  { id: "kimi-k3.1-pro", name: "Kimi-K3.1-Pro", contextWindow: 1e6, maxTokens: 32e3 },
+  { id: "kimi-k3.1-pro-highspeed", name: "Kimi-K3.1-Pro-Highspeed", contextWindow: 1e6, maxTokens: 32e3 },
   { id: "kimi-k3", name: "Kimi-K3", contextWindow: 1e6, maxTokens: 32e3 },
-  { id: "kimi-k2.6", name: "Kimi-K2.6", contextWindow: 256e3, maxTokens: 32e3 }
+  { id: "max-model", name: "Max", contextWindow: 272e3, maxTokens: 72e3 },
+  { id: "hy4std", name: "Hy4", contextWindow: 96e4, maxTokens: 64e3 },
+  { id: "hy4flash", name: "Hy4 flash", contextWindow: 96e4, maxTokens: 64e3 },
+  { id: "hy4flash-free", name: "Hy4 flash", contextWindow: 96e4, maxTokens: 64e3 },
+  { id: "minimax-m4", name: "MiniMax-M4", contextWindow: 1e6, maxTokens: 128e3 },
+  { id: "gpt-6.2-astra", name: "GPT-6.2-Astra", contextWindow: 1e6, maxTokens: 128e3 },
+  { id: "gpt-6.2-sol", name: "GPT-6.2-Sol", contextWindow: 1e6, maxTokens: 128e3 },
+  { id: "gpt-6.1-terra", name: "GPT-6.1-Terra", contextWindow: 1e6, maxTokens: 128e3 },
+  { id: "gemini-4-hydrogen", name: "Gemini-4-Hydrogen", contextWindow: 1e6, maxTokens: 65536 },
+  { id: "gemini-4-argon", name: "Gemini-4-Argon", contextWindow: 1e6, maxTokens: 65536 },
+  { id: "glm-5.4", name: "GLM-5.4", contextWindow: 1e6, maxTokens: 32768 },
+  { id: "step-5", name: "Step-5", contextWindow: 1e6, maxTokens: 64e3 }
 ];
 function fallbackModelsFor(region) {
   return region === "global" ? FALLBACK_WORKBUDDY_MODELS_GLOBAL : FALLBACK_WORKBUDDY_MODELS;
@@ -399,8 +412,8 @@ var WorkBuddyCatalog = class {
 // src/vendor/auth.ts
 import { mkdir as mkdir4, readFile as readFile3, readdir as readdir3, rm as rm3, stat as stat3 } from "node:fs/promises";
 import { createHash as createHash4 } from "node:crypto";
-import { homedir as homedir4 } from "node:os";
-import { dirname as dirname2, join as join8, posix as posix2, resolve as resolve4 } from "node:path";
+import { homedir as homedir5 } from "node:os";
+import { dirname as dirname2, join as join9, posix as posix2, resolve as resolve4 } from "node:path";
 
 // src/vendor/host-peers.ts
 import { randomBytes } from "node:crypto";
@@ -526,37 +539,37 @@ async function withFileLock(filename, operation, options) {
 // src/vendor/at-rest.ts
 import { execFile, execFileSync } from "node:child_process";
 import { createDecipheriv, createHash } from "node:crypto";
-import { existsSync, readFileSync as readFileSync2, readdirSync as readdirSync2, statSync } from "node:fs";
+import { existsSync as existsSync2, readFileSync as readFileSync2, readdirSync as readdirSync2, statSync } from "node:fs";
 import { homedir as homedir2 } from "node:os";
 import { join as join2, win32 as win322 } from "node:path";
 
 // src/vendor/host-environment.ts
-import { readFileSync, readdirSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { posix, win32 } from "node:path";
 var APP_EXECUTABLE_NAMES = ["WorkBuddy.exe", "WorkBuddyAI.exe"];
-function resolveVersionedWindowsExecutable(executable, probe) {
-  const install = win32.dirname(executable);
-  if (probe.exists(win32.join(install, "resources", "app.asar"))) return executable;
-  const versionsDir = win32.join(install, "versions");
-  const record2 = probe.readFile?.(win32.join(install, "activation.record"));
+function resolveVersionedWindowsExecutable(executable, probe, flavor = win32) {
+  const install = flavor.dirname(executable);
+  if (probe.exists(flavor.join(install, "resources", "app.asar"))) return executable;
+  const versionsDir = flavor.join(install, "versions");
+  const record2 = probe.readFile?.(flavor.join(install, "activation.record"));
   if (record2 !== void 0) {
     const version = record2.split(/\r?\n/u)[3]?.trim();
     if (version !== void 0 && /^\d[\w.\-+]*$/u.test(version)) {
       for (const name of VERSIONED_EXECUTABLE_NAMES) {
-        const candidate = win32.join(versionsDir, version, name);
+        const candidate = flavor.join(versionsDir, version, name);
         if (probe.exists(candidate)) return candidate;
       }
     }
   }
   for (const entry of probe.readDir?.(versionsDir) ?? []) {
-    const layout = probe.readFile?.(win32.join(versionsDir, entry, ".versioned-layout-complete.json"));
+    const layout = probe.readFile?.(flavor.join(versionsDir, entry, ".versioned-layout-complete.json"));
     if (layout === void 0) continue;
     try {
       const parsed = JSON.parse(layout);
       if (typeof parsed.version !== "string" || typeof parsed.executable !== "string") continue;
       const name = win32.basename(parsed.executable);
       if (!VERSIONED_EXECUTABLE_NAMES.some((allowed) => allowed.toLowerCase() === name.toLowerCase())) continue;
-      const candidate = win32.join(versionsDir, parsed.version, name);
+      const candidate = flavor.join(versionsDir, parsed.version, name);
       if (probe.exists(candidate)) return candidate;
     } catch {
     }
@@ -620,13 +633,15 @@ function windowsUserHomes(mounts, readDir) {
   return homes;
 }
 function createWslHostEnvironment(input) {
-  const { env, driveMounts, userHomes } = input;
+  const { env, driveMounts, userHomes, probe } = input;
   const distro = (env["WSL_DISTRO_NAME"] ?? "").trim();
+  let cachedExecutableCandidates;
   return {
     kind: "wsl",
     desktopAuthDirs() {
       const dirs = [];
       for (const home of userHomes) {
+        dirs.push(posix.join(home, ".workbuddy", "auth"));
         for (const base of ["Local", "Roaming"]) {
           dirs.push(posix.join(home, "AppData", base, "CodeBuddyExtension", "Data", "Public", "auth"));
         }
@@ -634,22 +649,31 @@ function createWslHostEnvironment(input) {
       return dirs;
     },
     appExecutableCandidates() {
-      const candidates = [];
+      if (cachedExecutableCandidates !== void 0) return cachedExecutableCandidates;
+      const flat = [];
       for (const { mount } of driveMounts) {
         for (const programFiles of ["Program Files", "Program Files (x86)"]) {
           for (const name of APP_EXECUTABLE_NAMES) {
-            candidates.push(posix.join(mount, programFiles, "WorkBuddy", name));
-            candidates.push(posix.join(mount, programFiles, "WorkBuddyAI", name));
+            flat.push(posix.join(mount, programFiles, "WorkBuddy", name));
+            flat.push(posix.join(mount, programFiles, "WorkBuddyAI", name));
           }
         }
       }
       for (const home of userHomes) {
         const local = posix.join(home, "AppData", "Local");
         for (const subdirectory of WINDOWS_APP_SUBDIRECTORIES) {
-          for (const name of APP_EXECUTABLE_NAMES) candidates.push(posix.join(local, ...subdirectory, name));
+          for (const name of APP_EXECUTABLE_NAMES) flat.push(posix.join(local, ...subdirectory, name));
         }
       }
-      return candidates;
+      const versioned = [];
+      if (probe !== void 0) {
+        for (const candidate of flat) {
+          const real = resolveVersionedWindowsExecutable(candidate, probe, posix);
+          if (real !== void 0 && real !== candidate && !versioned.includes(real)) versioned.push(real);
+        }
+      }
+      cachedExecutableCandidates = [...versioned, ...flat];
+      return cachedExecutableCandidates;
     },
     sdkDirFromExecutable(executable) {
       return posix.join(posix.dirname(executable), "resources", "app.asar.unpacked", "native", "turing-sdk");
@@ -694,12 +718,64 @@ function detectWslHost(env, options) {
   } catch {
     mounts = [];
   }
+  const probe = {
+    exists: (path) => {
+      try {
+        return existsSync(path);
+      } catch {
+        return false;
+      }
+    },
+    readFile: (path) => {
+      try {
+        return readFileSync(path, "utf8");
+      } catch {
+        return void 0;
+      }
+    },
+    readDir: (path) => {
+      try {
+        return readdirSync(path);
+      } catch {
+        return [];
+      }
+    }
+  };
   return createWslHostEnvironment({
     env,
     driveMounts: mounts,
-    userHomes: windowsUserHomes(mounts, readDir)
+    userHomes: windowsUserHomes(mounts, readDir),
+    probe
   });
 }
+
+// src/vendor/native-fs.ts
+import { existsSync as nodeExistsSync } from "node:fs";
+import { createRequire } from "node:module";
+function loadOriginalFs() {
+  try {
+    const specifier = "original-fs";
+    return createRequire(import.meta.url)(specifier);
+  } catch {
+    return void 0;
+  }
+}
+function createNativeExistsSync(load = loadOriginalFs) {
+  let selected;
+  let resolved = false;
+  return (path) => {
+    if (!resolved) {
+      try {
+        selected = load();
+      } catch {
+        selected = void 0;
+      }
+      resolved = true;
+    }
+    return (selected ?? { existsSync: nodeExistsSync }).existsSync(path);
+  };
+}
+var existsSyncNoAsar = createNativeExistsSync();
 
 // src/vendor/at-rest.ts
 function correctVersionedExecutable(platform, executable) {
@@ -707,7 +783,7 @@ function correctVersionedExecutable(platform, executable) {
   return resolveVersionedWindowsExecutable(executable, {
     exists: (path) => {
       try {
-        return existsSync(path);
+        return existsSyncNoAsar(path);
       } catch {
         return false;
       }
@@ -777,6 +853,16 @@ function isEncryptedFieldWrapper(value) {
   const keys = Object.keys(wrapper).sort();
   return keys.length === 2 && keys[0] === "$wbEncrypted" && keys[1] === "envelope" && wrapper["$wbEncrypted"] === 1 && typeof wrapper["envelope"] === "string";
 }
+function encryptedFieldKeyId(field) {
+  try {
+    const envelope = JSON.parse(Buffer.from(field.envelope, "base64").toString("utf8"));
+    if (typeof envelope !== "object" || envelope === null || Array.isArray(envelope)) return void 0;
+    const keyId = envelope["keyId"];
+    return typeof keyId === "string" ? keyId : void 0;
+  } catch {
+    return void 0;
+  }
+}
 function deriveAtRestKeyId(key) {
   return createHash("sha256").update(key).digest("hex").slice(0, 16);
 }
@@ -845,39 +931,61 @@ function macosBundleExecutable(bundle) {
   return join2(bundle, "Contents", "MacOS", name);
 }
 function windowsRegistryAppExecutable(query = queryRegistry) {
+  return windowsRegistryAppExecutableCandidates(query)[0];
+}
+function windowsRegistryAppExecutableCandidates(query = queryRegistry) {
   const keys = [
     "HKCU\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall",
     "HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall",
     "HKLM\\SOFTWARE\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall"
   ];
+  const candidates = [];
   for (const root of keys) {
     const listing = query(["query", root, "/s", "/f", "WorkBuddy", "/t", "REG_SZ"]);
     if (listing === void 0) continue;
-    const executable = registryExecutableFromQuery(listing);
-    if (executable !== void 0) return executable;
-    const fromDirectory = registryInstallLocationFromQuery(listing);
-    if (fromDirectory !== void 0) return fromDirectory;
+    candidates.push(
+      ...registryExecutablesFromQuery(listing),
+      ...registryInstallLocationsFromQuery(listing),
+      ...registryInstallLocationsFromUninstallString(listing)
+    );
+    if (candidates.length > 0) break;
   }
-  return void 0;
+  return [...new Set(candidates.filter((candidate) => candidate !== ""))];
 }
-function registryExecutableFromQuery(output) {
+function registryExecutablesFromQuery(output) {
+  const executables = [];
   for (const rawLine of output.split(/\r?\n/u)) {
     const match = /^\s*DisplayIcon\s+REG_SZ\s+(.*?)\s*$/u.exec(rawLine);
     if (match === null) continue;
     const executable = normalizeRegistryExecutable(match[1]);
-    if (executable !== void 0) return executable;
+    if (executable !== void 0) executables.push(executable);
   }
-  return void 0;
+  return executables;
 }
-function registryInstallLocationFromQuery(output) {
+function registryInstallLocationsFromQuery(output) {
+  const executables = [];
   for (const rawLine of output.split(/\r?\n/u)) {
     const match = /^\s*InstallLocation\s+REG_SZ\s+(.*?)\s*$/u.exec(rawLine);
     if (match === null) continue;
     const directory = stripRegistryQuotes(match[1]);
     if (directory === void 0 || directory === "") continue;
-    return win322.join(directory, APP_EXECUTABLE_NAME);
+    executables.push(win322.join(directory, APP_EXECUTABLE_NAME));
   }
-  return void 0;
+  return executables;
+}
+function registryInstallLocationsFromUninstallString(output) {
+  const executables = [];
+  for (const rawLine of output.split(/\r?\n/u)) {
+    const match = /^\s*UninstallString\s+REG_SZ\s+(.*?)\s*$/u.exec(rawLine);
+    if (match === null) continue;
+    const uninstaller = stripRegistryQuotes(match[1]);
+    if (uninstaller === void 0 || uninstaller === "") continue;
+    const base = win322.basename(uninstaller).toLowerCase();
+    if (!base.includes("uninstall") || !base.includes("workbuddy")) continue;
+    const directory = win322.dirname(uninstaller);
+    for (const name of APP_EXECUTABLE_NAMES) executables.push(win322.join(directory, name));
+  }
+  return executables;
 }
 function normalizeRegistryExecutable(value) {
   const unquoted = stripRegistryQuotes(value);
@@ -970,18 +1078,21 @@ function macosNestedAppBundles(parent) {
   }
   return bundles;
 }
-function findWorkbuddyAppExecutable(platform = process.platform, home = homedir2(), env = process.env, readRegistryAppPath = windowsRegistryAppExecutable) {
+function findWorkbuddyAppExecutable(platform = process.platform, home = homedir2(), env = process.env, readRegistryAppPath = windowsRegistryAppExecutable, readRegistryAppCandidates) {
   for (const candidate of workbuddyAppExecutableCandidates(platform, home, env)) {
     try {
-      if (existsSync(candidate)) return correctVersionedExecutable(platform, candidate);
+      if (existsSync2(candidate)) return correctVersionedExecutable(platform, candidate);
     } catch {
     }
   }
   if (platform === "win32") {
-    const fromRegistry = readRegistryAppPath();
-    if (fromRegistry !== void 0) {
+    const registryCandidates = readRegistryAppCandidates ?? (readRegistryAppPath === windowsRegistryAppExecutable ? windowsRegistryAppExecutableCandidates : () => {
+      const first = readRegistryAppPath();
+      return first === void 0 ? [] : [first];
+    });
+    for (const fromRegistry of registryCandidates()) {
       try {
-        if (existsSync(fromRegistry)) return correctVersionedExecutable(platform, fromRegistry);
+        if (existsSync2(fromRegistry)) return correctVersionedExecutable(platform, fromRegistry);
       } catch {
       }
     }
@@ -992,7 +1103,7 @@ function findWorkbuddyAppExecutable(platform = process.platform, home = homedir2
         const executable = macosBundleExecutable(bundle);
         if (executable === void 0) continue;
         try {
-          if (existsSync(executable)) return executable;
+          if (existsSync2(executable)) return executable;
         } catch {
         }
       }
@@ -1033,6 +1144,7 @@ function atRestSpawnEnv(executable, host) {
 }
 var cachedKey;
 var inflightKey;
+var cacheGeneration = 0;
 var failedKeyAtMs = 0;
 var cachedAppExecutable;
 var AT_REST_KEY_FAILURE_TTL_MS = 6e4;
@@ -1057,22 +1169,32 @@ function readAtRestKey() {
   if (failedKeyAtMs !== 0 && Date.now() - failedKeyAtMs < AT_REST_KEY_FAILURE_TTL_MS) {
     return Promise.resolve(void 0);
   }
+  const generation = cacheGeneration;
   inflightKey = (async () => {
     const executable = discoverAppExecutable();
     if (executable === void 0) return void 0;
     const payload = await fetchAtRestKeyPayload(executable);
     return deriveAtRestKey(payload);
   })().then((key) => {
-    cachedKey = key;
-    failedKeyAtMs = key === void 0 ? Date.now() : 0;
+    if (generation === cacheGeneration) {
+      cachedKey = key;
+      failedKeyAtMs = key === void 0 ? Date.now() : 0;
+    }
     return key;
   }, (error) => {
-    failedKeyAtMs = Date.now();
+    if (generation === cacheGeneration) failedKeyAtMs = Date.now();
     throw error;
   }).finally(() => {
-    inflightKey = void 0;
+    if (generation === cacheGeneration) inflightKey = void 0;
   });
   return inflightKey;
+}
+function clearAtRestKeyCache() {
+  cacheGeneration += 1;
+  cachedKey = void 0;
+  inflightKey = void 0;
+  failedKeyAtMs = 0;
+  cachedAppExecutable = void 0;
 }
 
 // src/vendor/windows-acl.ts
@@ -1122,8 +1244,8 @@ async function protectCredentialDirectory(directory) {
   const refusal = harnessHomeRefusal(directory);
   if (refusal !== void 0) return { state: "skipped", reason: refusal };
   if (protectedDirectories.has(directory)) return { state: "protected" };
-  const pending = inflightProtection.get(directory);
-  if (pending !== void 0) return pending;
+  const pending2 = inflightProtection.get(directory);
+  if (pending2 !== void 0) return pending2;
   const attempt = hardenDirectory(directory);
   inflightProtection.set(directory, attempt);
   try {
@@ -1183,7 +1305,7 @@ async function hardenDirectory(directory) {
 import { createHash as createHash3, randomBytes as randomBytes3, randomUUID } from "node:crypto";
 import { mkdir as mkdir3, writeFile as writeFile2 } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join as join7 } from "node:path";
+import { join as join8 } from "node:path";
 
 // src/vendor/credit-timing.ts
 var CREDIT_SOON_MS = 72 * 60 * 60 * 1e3;
@@ -1351,13 +1473,13 @@ async function readDeviceTokenFile(file, nowMs = Date.now()) {
 }
 function createDeviceTokenReader(options) {
   const ttlMs = options.ttlMs !== void 0 && Number.isFinite(options.ttlMs) && options.ttlMs > 0 ? options.ttlMs : DEVICE_TOKEN_DEFAULT_TTL_MS;
-  let cached;
+  let cached2;
   let lastBadState;
   return {
     async current(nowMs = Date.now()) {
-      if (cached !== void 0 && nowMs - cached.at < ttlMs) return cached.readout.token;
+      if (cached2 !== void 0 && nowMs - cached2.at < ttlMs) return cached2.readout.token;
       const readout = await readDeviceTokenFile(options.file, nowMs);
-      cached = { at: nowMs, readout };
+      cached2 = { at: nowMs, readout };
       if (readout.state === "ok") {
         lastBadState = void 0;
         return readout.token;
@@ -1371,14 +1493,67 @@ function createDeviceTokenReader(options) {
       return void 0;
     },
     last() {
-      return cached?.readout;
+      return cached2?.readout;
     }
   };
 }
 
+// src/vendor/private-data.ts
+import { readFileSync as readFileSync3 } from "node:fs";
+import { homedir as homedir4 } from "node:os";
+import { join as join6 } from "node:path";
+var PRIVATE_DATA_HEADER = "X-Private-Data";
+var PRIVATE_DATA_ENV = "DSH_WORKBUDDY_PRIVATE_DATA";
+var WORKBUDDY_SETTINGS_FILE_ENV = "WORKBUDDY_SETTINGS_FILE";
+var PRIVATE_DATA_CACHE_MS = 3e4;
+function settingsFilePath() {
+  const override = (process.env[WORKBUDDY_SETTINGS_FILE_ENV] ?? "").trim();
+  return override === "" ? join6(homedir4(), ".workbuddy", "settings.json") : override;
+}
+function parseModelOptimizationEnabled(text2) {
+  let doc;
+  try {
+    doc = JSON.parse(text2);
+  } catch {
+    return void 0;
+  }
+  if (typeof doc !== "object" || doc === null) return void 0;
+  const gate = doc.enableModelOptimization;
+  if (typeof gate !== "object" || gate === null) return void 0;
+  const enabled = gate.enabled;
+  return typeof enabled === "boolean" ? enabled : void 0;
+}
+function privateDataValueFor(enabled) {
+  return enabled === true ? "false" : "true";
+}
+function parsePrivateDataOverride(raw) {
+  const value = (raw ?? "").trim().toLowerCase();
+  if (value === "on" || value === "1") return "true";
+  if (value === "off" || value === "0") return "false";
+  return void 0;
+}
+var cached;
+function privateDataValue(pinned) {
+  if (pinned === "true" || pinned === "false") return pinned;
+  const now = Date.now();
+  if (cached !== void 0 && now - cached.at < PRIVATE_DATA_CACHE_MS) return cached.value;
+  let value = parsePrivateDataOverride(process.env[PRIVATE_DATA_ENV]);
+  if (value === void 0) {
+    let enabled;
+    try {
+      enabled = parseModelOptimizationEnabled(readFileSync3(settingsFilePath(), "utf8"));
+    } catch {
+      enabled = void 0;
+    }
+    value = privateDataValueFor(enabled);
+  }
+  cached = { at: now, value };
+  return value;
+}
+
 // src/vendor/temp-files.ts
 import { readdir as readdir2, rm as rm2, stat as stat2 } from "node:fs/promises";
-import { join as join6 } from "node:path";
+import { join as join7 } from "node:path";
 var TEMP_MEDIA_KEEP = 20;
 async function pruneTempDir(dir, keep = TEMP_MEDIA_KEEP, extensions = [".png", ".mp4"]) {
   let names;
@@ -1389,7 +1564,7 @@ async function pruneTempDir(dir, keep = TEMP_MEDIA_KEEP, extensions = [".png", "
   }
   if (names.length <= keep) return 0;
   const dated = await Promise.all(names.map(async (name) => {
-    const path = join6(dir, name);
+    const path = join7(dir, name);
     try {
       return { path, mtimeMs: (await stat2(path)).mtimeMs };
     } catch {
@@ -1527,12 +1702,30 @@ function readVideoGeneration(raw) {
   const defaultSeconds = asFiniteNumber(record2["defaultSeconds"]);
   const minSeconds = asFiniteNumber(record2["minSeconds"]);
   const maxSeconds = asFiniteNumber(record2["maxSeconds"]);
+  const aspectRatios = stringList(record2["aspectRatios"]);
+  const capabilities = {};
+  for (const key of [
+    "supportsFirstFrame",
+    "supportsFirstLastFrame",
+    "lastFrameRequiresFirstFrame",
+    "allowMixedReferenceMaterials",
+    "framesExclusiveWithReferenceMaterials",
+    "referenceAudioRequiresVisualMaterial"
+  ]) {
+    if (typeof record2[key] === "boolean") capabilities[key] = record2[key];
+  }
+  for (const key of ["maxReferenceImages", "maxReferenceVideos", "maxReferenceAudios", "maxReferenceMaterials"]) {
+    const value = asFiniteNumber(record2[key]);
+    if (value !== void 0) capabilities[key] = value;
+  }
   const config = {
     ...resolutions.length === 0 ? {} : { resolutions },
     ...defaultResolution === void 0 ? {} : { defaultResolution },
     ...defaultSeconds === void 0 ? {} : { defaultSeconds },
     ...minSeconds === void 0 ? {} : { minSeconds },
-    ...maxSeconds === void 0 ? {} : { maxSeconds }
+    ...maxSeconds === void 0 ? {} : { maxSeconds },
+    ...aspectRatios.length === 0 ? {} : { aspectRatios },
+    ...capabilities
   };
   return Object.keys(config).length === 0 ? void 0 : config;
 }
@@ -1713,6 +1906,15 @@ function buildVideoBody(request, isImageToVideo) {
   };
   if (request.image !== void 0) body["image_url"] = request.image;
   if (request.lastImage !== void 0) body["last_image_url"] = request.lastImage;
+  if (request.referenceImages !== void 0 && request.referenceImages.length > 0) {
+    body["reference_images"] = request.referenceImages.map((url) => ({ image_url: url }));
+  }
+  if (request.referenceVideos !== void 0 && request.referenceVideos.length > 0) {
+    body["reference_videos"] = request.referenceVideos.map((url) => ({ video_url: url }));
+  }
+  if (request.referenceAudios !== void 0 && request.referenceAudios.length > 0) {
+    body["reference_audios"] = request.referenceAudios.map((url) => ({ audio_url: url }));
+  }
   const extra = {
     resolution: request.resolution,
     enable_audio: request.enableAudio ?? DEFAULT_VIDEO_ENABLE_AUDIO
@@ -1720,6 +1922,8 @@ function buildVideoBody(request, isImageToVideo) {
   if (!isImageToVideo) {
     const aspectRatio = request.aspectRatio ?? DEFAULT_VIDEO_ASPECT_RATIO;
     extra["aspect_ratio"] = aspectRatio;
+  } else if (request.image === void 0 && request.lastImage === void 0 && request.aspectRatio !== void 0) {
+    extra["aspect_ratio"] = request.aspectRatio;
   }
   body["extra_parameters"] = extra;
   return body;
@@ -2101,7 +2305,25 @@ var IMAGE_TIMEOUT_MS = 18e4;
 var VIDEO_TIMEOUT_MS = 6e5;
 var VIDEO_POLL_INTERVAL_MS = 5e3;
 var VIDEO_POLL_TIMEOUT_MS = 54e4;
+var VIDEO_POLL_TRANSIENT_BACKOFF_MS = [1e3, 2e3, 4e3];
 var VIDEO_DOWNLOAD_TIMEOUT_MS = 12e4;
+function sleepForPoll(ms, signal, taskId) {
+  return new Promise((resolve5, reject) => {
+    if (signal.aborted) {
+      reject(new WorkBuddyVideoError(`workbuddy video: \u8F6E\u8BE2\u88AB\u53D6\u6D88\u6216\u8D85\u65F6\uFF08task ${taskId}\uFF09\u3002`, "POLL_TIMEOUT"));
+      return;
+    }
+    const timer = setTimeout(() => {
+      signal.removeEventListener("abort", onAbort);
+      resolve5();
+    }, ms);
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(new WorkBuddyVideoError(`workbuddy video: \u8F6E\u8BE2\u88AB\u53D6\u6D88\u6216\u8D85\u65F6\uFF08task ${taskId}\uFF09\u3002`, "POLL_TIMEOUT"));
+    };
+    signal.addEventListener("abort", onAbort, { once: true });
+  });
+}
 var HARD_CREDIT_MARKERS = [
   "insufficient credit",
   "no credit",
@@ -2200,6 +2422,7 @@ function isUndecodablePolicyBody(body) {
   return isContentPolicyBody(body) && accountVerdictText(body) === "";
 }
 var MODEL_BUSY_CODE = 14003;
+var MODEL_NOT_FOUND_CODE = 11102;
 var CHANNEL_REJECT_CODE = 11128;
 var CONTEXT_TOO_LONG_CODE = /"code"\s*:\s*11115(?!\d)|code\s+11115(?!\d)/u;
 function isContextTooLongBody(body) {
@@ -2279,6 +2502,7 @@ function classifyUpstreamError(status, body) {
   if (isContentPolicyBody(body)) return "policy_reject";
   if (isChannelRejectBody(body)) return "channel_reject";
   if (isModelBusyBody(body)) return "model_busy";
+  if (statesBusinessCode(body, MODEL_NOT_FOUND_CODE)) return "model_not_found";
   if (parseQueueAnswer(body) !== void 0) return "model_queue";
   if (status === 429) return "soft_rate";
   if (status === 404) return "not_found";
@@ -2359,6 +2583,7 @@ function commonHeaders(credential, identity = {}) {
     headers["X-CodeBuddy-Request"] = "1";
     headers["Accept-Language"] = acceptLanguageOf(credential);
   }
+  headers[PRIVATE_DATA_HEADER] = privateDataValue(identity.privateData);
   return headers;
 }
 function conversationHeaders(shape, identity = {}, stableConversationId) {
@@ -2568,7 +2793,9 @@ function imageHeaders(credential, identity = {}) {
     ...credential.domain === "" ? { "X-No-Department-Info": "1" } : { "X-Domain": credential.domain },
     ...attributionHeaders(identity),
     ...deviceHeaders(credential, identity),
-    ...conversationHeaders("image", identity)
+    ...conversationHeaders("image", identity),
+    // 生图提示词也是用户内容，同样需要这条隐私声明。
+    [PRIVATE_DATA_HEADER]: privateDataValue(identity.privateData)
   };
 }
 var WORKBUDDY_FALLBACK_SYSTEM_PROMPT = "You are a helpful assistant.";
@@ -3295,7 +3522,21 @@ function prepareChatBody(source, options) {
   normalizeToolChoice(obj);
   normalizeToolSchemas(obj);
   dropRefusedReasoning(obj);
+  mirrorReasoningContentField(obj);
   return JSON.stringify(obj);
+}
+function mirrorReasoningContentField(obj) {
+  const messages = obj["messages"];
+  if (!Array.isArray(messages)) return;
+  for (const value of messages) {
+    if (typeof value !== "object" || value === null || Array.isArray(value)) continue;
+    const message = value;
+    if (message["role"] !== "assistant") continue;
+    const rc = message["reasoning_content"];
+    if (typeof rc !== "string" || rc === "") continue;
+    if (message["reasoning"] !== void 0) continue;
+    message["reasoning"] = rc;
+  }
 }
 var SESSION_TITLE_PROMPT_PREFIX = "Generate the session title from this JSON array of human messages:\n";
 var SESSION_TITLE_PROMPT_HEAD = "Generate the session title from this JSON array of human messages:";
@@ -3636,14 +3877,20 @@ function describeProvenance(provenance) {
 function isCredentialRejectedError(value) {
   return typeof value === "object" && value !== null && value.code === CREDENTIAL_REJECTED_CODE;
 }
-async function readEnvelope2(response, provenance) {
+async function readEnvelope2(response, provenance, onGatewayAuth) {
   const text2 = await response.text();
   let parsed;
   try {
     parsed = JSON.parse(text2);
   } catch {
     if (isGatewayAuthRejection(response.status, text2)) {
-      throw new WorkBuddyCredentialRejectedError(response.status, provenance);
+      if (provenance !== void 0) onGatewayAuth?.(provenance);
+      throw new WorkBuddyUpstreamError(
+        response.status,
+        text2,
+        `workbuddy upstream gateway auth rejection (http ${response.status}): refused at the edge before the business API; this page carries no account or parameter verdict and must not be read as a credential revocation.`,
+        provenance
+      );
     }
     throw new Error(`workbuddy upstream returned non-JSON (http ${response.status}): ${text2.slice(0, 160)}`);
   }
@@ -3850,6 +4097,7 @@ function requestEvidenceOf(bodyJson) {
 var WorkBuddyUpstreamClient = class {
   constructor(onFallback, identity = {}, options = {}) {
     this.onFallback = onFallback;
+    this.onGatewayAuth = options.onGatewayAuth;
     this.cnBaseOf = options.cnBase === void 0 ? () => "" : options.cnBase;
     this.baseIdentity = resolveWireIdentity(identity);
     this.deviceProfiles = options.deviceProfiles;
@@ -3890,6 +4138,16 @@ var WorkBuddyUpstreamClient = class {
    * 这回事。返回值必须已由 `resolveCnGateway` 的允许清单校验过，这个类不重新校验。
    */
   cnBaseOf;
+  /** Edge-auth failure observer; the host uses it to demote one file (#404). */
+  onGatewayAuth;
+  /** Read one envelope and report edge-auth failures without calling them revocations. */
+  async readEnvelopeFor(response, credential) {
+    return readEnvelope2(
+      response,
+      provenanceOf(credential),
+      (provenance) => this.onGatewayAuth?.(provenance, credential)
+    );
+  }
   /**
    * 本次请求的完整身份：底座（盐）+ 当前有效的真 token + 这个账号的覆盖值。
    *
@@ -3951,6 +4209,9 @@ var WorkBuddyUpstreamClient = class {
       this.onFallback?.(
         `11140 \u5931\u8D25\u4F53\u6CA1\u6709\u4EFB\u4F55\u53EF\u89E3\u7801\u7684 displayMsg/displayTips/msg \u5B57\u6BB5\uFF0C\u82E5\u4E0A\u6E38\u8C03\u6574\u4E86\u9650\u5236\u63AA\u8F9E\u6216\u5B57\u6BB5\u540D\uFF0C\u8D26\u53F7\u505C\u6743\u5224\u5B9A\u4F1A\u5168\u90E8\u6F0F\u5224\u3002\u5931\u8D25\u4F53\u7247\u6BB5\uFF1A${text2.slice(0, 200)}`
       );
+    }
+    if (kind === "gateway_auth") {
+      this.onGatewayAuth?.(provenanceOf(credential), credential);
     }
     return {
       ok: false,
@@ -4021,6 +4282,9 @@ var WorkBuddyUpstreamClient = class {
     const retryAfter = response.headers.get("retry-after");
     if (response.ok) return { ok: true, status: response.status, retryAfter, response };
     const body = (await response.text()).slice(0, ERROR_BODY_LIMIT);
+    if (classifyUpstreamError(response.status, body) === "gateway_auth") {
+      this.onGatewayAuth?.(provenanceOf(credential), credential);
+    }
     return { ok: false, status: response.status, retryAfter, body };
   }
   /** POST the token-refresh endpoint; the caller merges the outcome. */
@@ -4030,7 +4294,7 @@ var WorkBuddyUpstreamClient = class {
       headers: refreshHeaders(credential),
       signal: AbortSignal.timeout(JSON_TIMEOUT_MS)
     });
-    const envelope = await readEnvelope2(response, provenanceOf(credential));
+    const envelope = await this.readEnvelopeFor(response, credential);
     if (!response.ok || envelope.code !== 0) throw envelopeError(response.status, envelope, provenanceOf(credential));
     const data = typeof envelope.data === "object" && envelope.data !== null ? envelope.data : {};
     const accessToken = typeof data["accessToken"] === "string" ? data["accessToken"] : "";
@@ -4038,6 +4302,7 @@ var WorkBuddyUpstreamClient = class {
     const outcome = { accessToken };
     if (typeof data["refreshToken"] === "string" && data["refreshToken"] !== "") outcome.refreshToken = data["refreshToken"];
     if (typeof data["expiresIn"] === "number" && data["expiresIn"] > 0) outcome.expiresInSec = data["expiresIn"];
+    if (typeof data["refreshExpiresIn"] === "number" && data["refreshExpiresIn"] > 0) outcome.refreshExpiresInSec = data["refreshExpiresIn"];
     if (typeof data["domain"] === "string" && data["domain"] !== "") outcome.domain = data["domain"];
     return outcome;
   }
@@ -4102,7 +4367,7 @@ var WorkBuddyUpstreamClient = class {
           },
           signal: timeout
         });
-        const envelope = await readEnvelope2(response, provenanceOf(credential));
+        const envelope = await this.readEnvelopeFor(response, credential);
         if (!response.ok || envelope.code !== 0) throw envelopeError(response.status, envelope, provenanceOf(credential));
         const data = typeof envelope.data === "object" && envelope.data !== null ? envelope.data : {};
         return withPromos(selectCliModels(data["models"], data["agents"], keepModelIds), data);
@@ -4142,7 +4407,7 @@ var WorkBuddyUpstreamClient = class {
         },
         signal: timeout
       });
-      const envelope = await readEnvelope2(response, provenanceOf(credential));
+      const envelope = await this.readEnvelopeFor(response, credential);
       if (!response.ok || envelope.code !== 0) throw envelopeError(response.status, envelope, provenanceOf(credential));
       const data = typeof envelope.data === "object" && envelope.data !== null ? envelope.data : {};
       return withPromos(selectCliModels(data["models"], data["agents"], keepModelIds), data);
@@ -4186,7 +4451,7 @@ var WorkBuddyUpstreamClient = class {
         body: JSON.stringify({ models: batch }),
         signal: signal ?? AbortSignal.timeout(MODEL_BUSY_TIMEOUT_MS)
       });
-      const envelope = await readEnvelope2(response, provenanceOf(credential));
+      const envelope = await this.readEnvelopeFor(response, credential);
       if (!response.ok || envelope.code !== 0) throw envelopeError(response.status, envelope, provenanceOf(credential));
       for (const [id, level] of parseBusyLevels(envelope.data)) levels.set(id, level);
     }
@@ -4231,7 +4496,7 @@ var WorkBuddyUpstreamClient = class {
         },
         signal: signal ?? AbortSignal.timeout(JSON_TIMEOUT_MS)
       });
-      const envelope = await readEnvelope2(response, provenanceOf(credential));
+      const envelope = await this.readEnvelopeFor(response, credential);
       if (!response.ok || envelope.code !== 0) throw envelopeError(response.status, envelope, provenanceOf(credential));
       const data = typeof envelope.data === "object" && envelope.data !== null ? envelope.data : {};
       return selectMediaModels(data["models"], MEDIA_TAGS);
@@ -4320,7 +4585,8 @@ var WorkBuddyUpstreamClient = class {
    *
    * 端点与请求体照抄官方 CLI 的 `VideoService.submitTask`：`POST /v2/videos/generations`，
    * 请求体由 `buildVideoBody` 拼（prompt / model / seconds / negative_prompt /
-   * watermark:true / 图生视频时的 image_url / extra_parameters）。响应取
+   * watermark:true / 首尾帧模式的 image_url、last_image_url / 参考模式的
+   * reference_images、reference_videos、reference_audios / extra_parameters）。响应取
    * `data.id` 作为 task id 返回，真正的视频要再轮询 `/v2/videos/tasks` 才拿得到。
    *
    * 这是一次**花钱**的请求（与生图一样），所以失败分类交给 {@link describeVideoFailure}：
@@ -4328,7 +4594,7 @@ var WorkBuddyUpstreamClient = class {
    * HTTP 200 但信封 `code !== 0` 由 {@link parseVideoSubmission} 处理。
    */
   async submitVideo(credential, request, signal) {
-    const isImageToVideo = request.image !== void 0 || request.lastImage !== void 0;
+    const isImageToVideo = request.image !== void 0 || request.lastImage !== void 0 || (request.referenceImages?.length ?? 0) > 0 || (request.referenceVideos?.length ?? 0) > 0;
     const body = buildVideoBody(
       {
         model: request.model,
@@ -4337,6 +4603,9 @@ var WorkBuddyUpstreamClient = class {
         negativePrompt: request.negativePrompt,
         image: request.image,
         lastImage: request.lastImage,
+        referenceImages: request.referenceImages,
+        referenceVideos: request.referenceVideos,
+        referenceAudios: request.referenceAudios,
         resolution: request.resolution,
         aspectRatio: request.aspectRatio,
         enableAudio: request.enableAudio
@@ -4377,9 +4646,10 @@ var WorkBuddyUpstreamClient = class {
     const startedAt = Date.now();
     const ownSignal = signal ?? AbortSignal.timeout(VIDEO_TIMEOUT_MS);
     const combined = signal === void 0 ? ownSignal : AbortSignal.any([signal, AbortSignal.timeout(VIDEO_TIMEOUT_MS)]);
+    let transientFailures = 0;
     for (; ; ) {
       if (combined.aborted) {
-        throw new WorkBuddyVideoError("workbuddy video: \u8F6E\u8BE2\u88AB\u53D6\u6D88\u6216\u8D85\u65F6\u3002", "POLL_TIMEOUT");
+        throw new WorkBuddyVideoError(`workbuddy video: \u8F6E\u8BE2\u88AB\u53D6\u6D88\u6216\u8D85\u65F6\uFF08task ${taskId}\uFF09\u3002`, "POLL_TIMEOUT");
       }
       if (Date.now() - startedAt > VIDEO_POLL_TIMEOUT_MS) {
         throw new WorkBuddyVideoError(
@@ -4401,14 +4671,30 @@ var WorkBuddyUpstreamClient = class {
           payload = JSON.parse(text2);
         } catch {
           throw new WorkBuddyVideoError(
-            `workbuddy video: \u8F6E\u8BE2\u54CD\u5E94\u4E0D\u662F JSON\uFF08HTTP ${response.status}\uFF09: ${text2.slice(0, 200)}`,
+            `workbuddy video: \u8F6E\u8BE2\u54CD\u5E94\u4E0D\u662F JSON\uFF08task ${taskId}, HTTP ${response.status}\uFF09: ${text2.slice(0, 200)}`,
             "UPSTREAM"
           );
         }
       } catch (error) {
-        if (error instanceof WorkBuddyVideoError) throw error;
+        if (combined.aborted) {
+          throw new WorkBuddyVideoError(`workbuddy video: \u8F6E\u8BE2\u88AB\u53D6\u6D88\u6216\u8D85\u65F6\uFF08task ${taskId}\uFF09\u3002`, "POLL_TIMEOUT");
+        }
+        const transient = error instanceof WorkBuddyVideoError ? error.code === "UPSTREAM" : true;
+        const backoff = VIDEO_POLL_TRANSIENT_BACKOFF_MS[transientFailures];
+        if (transient && !combined.aborted && backoff !== void 0 && Date.now() - startedAt + backoff <= VIDEO_POLL_TIMEOUT_MS) {
+          transientFailures += 1;
+          await sleepForPoll(backoff, combined, taskId);
+          continue;
+        }
+        if (error instanceof WorkBuddyVideoError) {
+          if (error.code === "UPSTREAM" || error.message.includes(`task ${taskId}`)) throw error;
+          throw new WorkBuddyVideoError(
+            `workbuddy video: \u8F6E\u8BE2\u5931\u8D25\uFF08task ${taskId}\uFF09\uFF1A${error.message}\u3002\u4EFB\u52A1\u5DF2\u63D0\u4EA4\uFF0C\u53EF\u80FD\u5DF2\u6263\u8D39\u3002`,
+            error.code
+          );
+        }
         throw new WorkBuddyVideoError(
-          `workbuddy video: \u8F6E\u8BE2\u8BF7\u6C42\u5931\u8D25\uFF1A${error instanceof Error ? error.message : String(error)}`,
+          `workbuddy video: \u8F6E\u8BE2\u8BF7\u6C42\u5931\u8D25\uFF08task ${taskId}\uFF09\uFF1A${error instanceof Error ? error.message : String(error)}\u3002\u4EFB\u52A1\u5DF2\u63D0\u4EA4\uFF0C\u53EF\u80FD\u5DF2\u6263\u8D39\uFF0C\u8BF7\u51ED task id \u67E5\u8BE2\u3002`,
           "UPSTREAM"
         );
       }
@@ -4416,7 +4702,7 @@ var WorkBuddyUpstreamClient = class {
       if (result.status === "completed") {
         if (result.videos.length === 0) {
           throw new WorkBuddyVideoError(
-            "workbuddy video: \u4EFB\u52A1\u5B8C\u6210\u4F46\u6CA1\u6709\u8FD4\u56DE\u4EFB\u4F55\u89C6\u9891 URL\u3002",
+            `workbuddy video: \u4EFB\u52A1\u5B8C\u6210\u4F46\u6CA1\u6709\u8FD4\u56DE\u4EFB\u4F55\u89C6\u9891 URL\uFF08task ${taskId}\uFF09\u3002`,
             "EMPTY_RESULT"
           );
         }
@@ -4431,14 +4717,7 @@ var WorkBuddyUpstreamClient = class {
           "TASK_FAILED"
         );
       }
-      await new Promise((resolve5, reject) => {
-        const timer = setTimeout(resolve5, VIDEO_POLL_INTERVAL_MS);
-        const onAbort = () => {
-          clearTimeout(timer);
-          reject(new WorkBuddyVideoError("workbuddy video: \u8F6E\u8BE2\u88AB\u53D6\u6D88\u3002", "POLL_TIMEOUT"));
-        };
-        combined.addEventListener("abort", onAbort, { once: true });
-      });
+      await sleepForPoll(VIDEO_POLL_INTERVAL_MS, combined, taskId);
     }
   }
   /**
@@ -4460,11 +4739,11 @@ var WorkBuddyUpstreamClient = class {
       );
     }
     const buffer = Buffer.from(await response.arrayBuffer());
-    const dir = join7(tmpdir(), "workbuddy-video-gen");
+    const dir = join8(tmpdir(), "workbuddy-video-gen");
     await mkdir3(dir, { recursive: true });
     const stamp = (/* @__PURE__ */ new Date()).toISOString().replace(/[:.]/g, "-").slice(0, 19);
     const safeUrl = url.replace(/[^A-Za-z0-9._-]+/g, "_").slice(-32);
-    const path = join7(dir, `video-${stamp}-${safeUrl}.mp4`);
+    const path = join8(dir, `video-${stamp}-${safeUrl}.mp4`);
     await writeFile2(path, buffer);
     void pruneTempDir(dir, TEMP_MEDIA_KEEP, [".mp4"]);
     return path;
@@ -4477,7 +4756,7 @@ var WorkBuddyUpstreamClient = class {
       body: "{}",
       signal: AbortSignal.timeout(JSON_TIMEOUT_MS)
     });
-    const envelope = await readEnvelope2(response, provenanceOf(credential));
+    const envelope = await this.readEnvelopeFor(response, credential);
     if (!response.ok || envelope.code !== 0) throw envelopeError(response.status, envelope, provenanceOf(credential));
     const data = typeof envelope.data === "object" && envelope.data !== null ? envelope.data : {};
     const numberField = (key) => typeof data[key] === "number" ? data[key] : 0;
@@ -4533,7 +4812,7 @@ var WorkBuddyUpstreamClient = class {
       body: "{}",
       signal: AbortSignal.timeout(JSON_TIMEOUT_MS)
     });
-    const envelope = await readEnvelope2(response, provenanceOf(credential));
+    const envelope = await this.readEnvelopeFor(response, credential);
     if (!response.ok || envelope.code !== 0) throw envelopeError(response.status, envelope, provenanceOf(credential));
     const data = typeof envelope.data === "object" && envelope.data !== null ? envelope.data : {};
     const numberField = (key) => typeof data[key] === "number" ? data[key] : 0;
@@ -4577,7 +4856,7 @@ var WorkBuddyUpstreamClient = class {
       body: "{}",
       signal: AbortSignal.timeout(JSON_TIMEOUT_MS)
     });
-    const envelope = await readEnvelope2(response, provenanceOf(credential));
+    const envelope = await this.readEnvelopeFor(response, credential);
     if (!response.ok || envelope.code !== 0) throw envelopeError(response.status, envelope, provenanceOf(credential));
   }
   /** Claim today's check-in reward. The browser route guards this mutation. */
@@ -4588,7 +4867,7 @@ var WorkBuddyUpstreamClient = class {
       body: "{}",
       signal: AbortSignal.timeout(JSON_TIMEOUT_MS)
     });
-    const envelope = await readEnvelope2(response, provenanceOf(credential));
+    const envelope = await this.readEnvelopeFor(response, credential);
     if (!response.ok || envelope.code !== 0) throw envelopeError(response.status, envelope, provenanceOf(credential));
     const data = typeof envelope.data === "object" && envelope.data !== null ? envelope.data : {};
     const numberField = (key) => typeof data[key] === "number" ? data[key] : 0;
@@ -4684,7 +4963,7 @@ var WorkBuddyUpstreamClient = class {
       body: JSON.stringify({ tier, client_token: randomUUID() }),
       signal: AbortSignal.timeout(JSON_TIMEOUT_MS)
     });
-    const envelope = await readEnvelope2(response, provenanceOf(credential));
+    const envelope = await this.readEnvelopeFor(response, credential);
     if (!response.ok || envelope.code !== 0) throw envelopeError(response.status, envelope, provenanceOf(credential));
     const data = typeof envelope.data === "object" && envelope.data !== null ? envelope.data : {};
     const num = (key) => typeof data[key] === "number" ? data[key] : 0;
@@ -4724,7 +5003,7 @@ var WorkBuddyUpstreamClient = class {
       body: JSON.stringify({}),
       signal: AbortSignal.timeout(JSON_TIMEOUT_MS)
     });
-    const envelope = await readEnvelope2(response, provenanceOf(credential));
+    const envelope = await this.readEnvelopeFor(response, credential);
     if (!response.ok || envelope.code !== 0) throw envelopeError(response.status, envelope, provenanceOf(credential));
     const wrapper = typeof envelope.data === "object" && envelope.data !== null ? envelope.data : {};
     const inner = typeof wrapper["Data"] === "object" && wrapper["Data"] !== null ? wrapper["Data"] : wrapper;
@@ -4780,7 +5059,7 @@ var WorkBuddyUpstreamClient = class {
       }),
       signal: AbortSignal.timeout(JSON_TIMEOUT_MS)
     });
-    const envelope = await readEnvelope2(response, provenanceOf(credential));
+    const envelope = await this.readEnvelopeFor(response, credential);
     if (!response.ok || envelope.code !== 0) throw envelopeError(response.status, envelope, provenanceOf(credential));
     const responseWrapper = typeof envelope.data === "object" && envelope.data !== null ? envelope.data : {};
     const data = typeof responseWrapper["Response"] === "object" && responseWrapper["Response"] !== null ? responseWrapper["Response"] : {};
@@ -4802,6 +5081,13 @@ var WorkBuddyUpstreamClient = class {
     for (const raw of rawAccounts) {
       if (typeof raw !== "object" || raw === null) continue;
       const account = raw;
+      const unitRaw = account["CapacityUnit"];
+      const hasUnit = typeof unitRaw === "string" && unitRaw.trim() !== "";
+      const unit = hasUnit ? unitRaw.trim().toLowerCase() : "";
+      const isCreditsUnit = unit === "credits" || unit === "credit";
+      const subProductRaw = account["SubProductCode"];
+      const isResourcePointsSubProduct = typeof subProductRaw === "string" && subProductRaw.trim().toLowerCase().includes("resource_points");
+      if (hasUnit ? !isCreditsUnit : isResourcePointsSubProduct) continue;
       const numberField = (key) => typeof account[key] === "number" ? account[key] : 0;
       const preciseField = (key) => {
         const raw2 = account[`${key}Precise`];
@@ -4850,6 +5136,17 @@ var WorkBuddyUpstreamClient = class {
   }
 };
 
+// src/vendor/credential-owner.ts
+function isRenewableCredentialOwner(owner) {
+  return owner === "plugin";
+}
+function isReadOnlyCredentialOwner(owner) {
+  return owner === "desktop" || owner === "import";
+}
+function isAuthoritativeVaultOwner(owner) {
+  return owner === "plugin" || owner === "import";
+}
+
 // src/vendor/auth.ts
 var ENCRYPTED_CREDENTIAL_CODE = "WORKBUDDY_ENCRYPTED_CREDENTIAL";
 var WorkBuddyEncryptedCredentialError = class extends Error {
@@ -4863,6 +5160,18 @@ var WorkBuddyEncryptedCredentialError = class extends Error {
     );
     this.name = "WorkBuddyEncryptedCredentialError";
     this.paths = paths;
+  }
+};
+var READ_ONLY_CREDENTIAL_CODE = "WORKBUDDY_READ_ONLY_CREDENTIAL";
+var WorkBuddyReadOnlyCredentialError = class extends Error {
+  code = READ_ONLY_CREDENTIAL_CODE;
+  owner;
+  constructor(owner) {
+    super(
+      owner === "desktop" ? "workbuddy: this sign-in belongs to the WorkBuddy desktop app and is read-only here; sign in again in the desktop app, then retry" : "workbuddy: this imported credential is read-only and cannot be refreshed; import a fresh credential, then retry"
+    );
+    this.name = "WorkBuddyReadOnlyCredentialError";
+    this.owner = owner;
   }
 };
 function preferredAccountName(fields) {
@@ -4894,19 +5203,20 @@ var WORKBUDDY_OWN_PREFIX = ".workbuddy-auth";
 var WORKBUDDY_VAULT_DIRNAME = "workbuddy-vault";
 var OWN_FORMAT_VERSION = 1;
 function workbuddyOwnAuthPath(region) {
-  return join8(resolveDshHome(), `${WORKBUDDY_OWN_PREFIX}.${region}.json`);
+  return join9(resolveDshHome(), `${WORKBUDDY_OWN_PREFIX}.${region}.json`);
 }
 function legacyWorkbuddyOwnAuthPath() {
-  return join8(resolveDshHome(), WORKBUDDY_AUTH_FILENAME);
+  return join9(resolveDshHome(), WORKBUDDY_AUTH_FILENAME);
 }
 function workbuddyVaultDir(region) {
-  return join8(resolveDshHome(), WORKBUDDY_VAULT_DIRNAME, region);
+  return join9(resolveDshHome(), WORKBUDDY_VAULT_DIRNAME, region);
 }
 function vaultDocument(credential, accountId, refreshedFrom) {
   return {
     version: VAULT_FORMAT_VERSION,
     accountId,
     refreshedAtMs: Date.now(),
+    owner: credentialOwnerOf(credential),
     ...refreshedFrom === void 0 ? {} : { refreshedFrom: authFileName(refreshedFrom) },
     auth: {
       accessToken: credential.accessToken,
@@ -4947,8 +5257,10 @@ function parseVaultDocumentWithWriteTime(text2, filePath) {
   if (credential === void 0) return void 0;
   const refreshedAtMs = typeof document["refreshedAtMs"] === "number" && document["refreshedAtMs"] > 0 ? document["refreshedAtMs"] : void 0;
   const refreshedFrom = typeof document["refreshedFrom"] === "string" && document["refreshedFrom"] !== "" ? document["refreshedFrom"] : void 0;
+  const recordedOwner = document["owner"];
+  const owner = recordedOwner === "plugin" || recordedOwner === "import" || recordedOwner === "desktop" ? recordedOwner : refreshedFrom === void 0 ? "desktop" : "plugin";
   return {
-    credential: { ...credential, source: "dsh" },
+    credential: { ...credential, source: "dsh", owner },
     ...refreshedAtMs === void 0 ? {} : { refreshedAtMs },
     ...refreshedFrom === void 0 ? {} : { refreshedFrom }
   };
@@ -4960,7 +5272,7 @@ var SCAN_SHARE_WINDOW_MS = 1e3;
 async function readDismissed(dir) {
   const dismissed = /* @__PURE__ */ new Set();
   try {
-    const parsed = JSON.parse(await readFile3(join8(dir, VAULT_DISMISSED_FILENAME), "utf8"));
+    const parsed = JSON.parse(await readFile3(join9(dir, VAULT_DISMISSED_FILENAME), "utf8"));
     if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return dismissed;
     const document = parsed;
     if (document["version"] !== DISMISSED_FORMAT_VERSION) return dismissed;
@@ -4974,7 +5286,7 @@ async function readDismissed(dir) {
   return dismissed;
 }
 async function writeDismissed(dir, dismissed) {
-  const path = join8(dir, VAULT_DISMISSED_FILENAME);
+  const path = join9(dir, VAULT_DISMISSED_FILENAME);
   const ids = [...dismissed].slice(-DISMISSED_LIMIT);
   const document = { version: DISMISSED_FORMAT_VERSION, accountIds: ids };
   await withFileLock(path, async () => {
@@ -4987,8 +5299,20 @@ function isVaultCredentialFileName(name) {
   return VAULT_ACCOUNT_ID_RE.test(name.slice(0, -".json".length));
 }
 var VAULT_FORMAT_VERSION = 1;
+var CREDENTIAL_REFRESH_MARGIN_MS = 5 * 24 * 60 * 60 * 1e3;
+var CREDENTIAL_REFRESH_MARGIN_RATIO = 0.25;
+function credentialOwnerOf(credential) {
+  return credential.owner === void 0 || credential.owner === "unknown" ? "desktop" : credential.owner;
+}
+function readOnlyOwnerOf(credential) {
+  const owner = credentialOwnerOf(credential);
+  return isReadOnlyCredentialOwner(owner) ? owner : void 0;
+}
+function isCredentialExpired(credential, nowMs = Date.now()) {
+  return credential.expiresAtMs <= 0 || nowMs >= credential.expiresAtMs;
+}
 var OPENHARMONY_USER_HOME = "/storage/Users/currentUser";
-function defaultDesktopAuthDirs(platform = process.platform, home = homedir4(), env = process.env, host = resolveHostEnvironment({ platform, env })) {
+function defaultDesktopAuthDirs(platform = process.platform, home = homedir5(), env = process.env, host = resolveHostEnvironment({ platform, env })) {
   if (platform === "darwin") {
     return [
       posix2.join(home, ".workbuddy", "auth"),
@@ -4996,13 +5320,13 @@ function defaultDesktopAuthDirs(platform = process.platform, home = homedir4(), 
     ];
   }
   if (platform === "win32") {
-    const local = nonEmptyEnv(env["LOCALAPPDATA"]) ?? join8(home, "AppData", "Local");
-    const roaming = nonEmptyEnv(env["APPDATA"]) ?? join8(home, "AppData", "Roaming");
+    const local = nonEmptyEnv(env["LOCALAPPDATA"]) ?? join9(home, "AppData", "Local");
+    const roaming = nonEmptyEnv(env["APPDATA"]) ?? join9(home, "AppData", "Roaming");
     return [
       // 5.13.0+ live location; must precede the copied legacy directories.
-      join8(home, ".workbuddy", "auth"),
-      join8(local, "CodeBuddyExtension", "Data", "Public", "auth"),
-      join8(roaming, "CodeBuddyExtension", "Data", "Public", "auth")
+      join9(home, ".workbuddy", "auth"),
+      join9(local, "CodeBuddyExtension", "Data", "Public", "auth"),
+      join9(roaming, "CodeBuddyExtension", "Data", "Public", "auth")
     ];
   }
   if (platform === "openharmony") {
@@ -5027,6 +5351,22 @@ function nonEmptyEnv(value) {
 function expiryToMs(value) {
   if (value <= 0) return 0;
   return value > 1e12 ? value : value * 1e3;
+}
+function issuanceFromJwt(accessToken) {
+  const dot = accessToken.indexOf(".");
+  if (dot <= 0) return void 0;
+  const second = accessToken.indexOf(".", dot + 1);
+  if (second <= dot + 1) return void 0;
+  let payload;
+  try {
+    payload = JSON.parse(Buffer.from(accessToken.slice(dot + 1, second), "base64url").toString("utf8"));
+  } catch {
+    return void 0;
+  }
+  const iat = typeof payload === "object" && payload !== null ? payload["iat"] : void 0;
+  if (typeof iat !== "number" || !Number.isFinite(iat) || iat <= 0) return void 0;
+  const issuedAtMs = iat * 1e3;
+  return issuedAtMs > 0 && issuedAtMs < 864e13 ? issuedAtMs : void 0;
 }
 function credentialField(value, key) {
   if (typeof value === "string") return value;
@@ -5073,7 +5413,7 @@ function parseWorkBuddyAuth(text2, filePath, atRestKey) {
   if (accessToken === void 0 || accessToken === "") return void 0;
   const expiresAtMs = typeof auth["expiresAt"] === "number" ? expiryToMs(auth["expiresAt"]) : 0;
   const refreshExpiresAtMs = typeof auth["refreshExpiresAt"] === "number" ? expiryToMs(auth["refreshExpiresAt"]) : void 0;
-  const lastRefreshAtMs = typeof auth["lastRefreshTime"] === "number" ? expiryToMs(auth["lastRefreshTime"]) : void 0;
+  const lastRefreshAtMs = typeof auth["lastRefreshTime"] === "number" ? expiryToMs(auth["lastRefreshTime"]) : issuanceFromJwt(accessToken);
   const enterpriseId = optionalCredentialField(identity["enterpriseId"], atRestKey);
   const nickname = optionalCredentialField(identity["nickname"], atRestKey);
   const displayName = optionalCredentialField(identity["displayName"], atRestKey);
@@ -5109,6 +5449,19 @@ function hasEncryptedCredentialFields(text2) {
   const auth = typeof document["auth"] === "object" && document["auth"] !== null ? document["auth"] : document;
   const identity = typeof document["account"] === "object" && document["account"] !== null ? document["account"] : document;
   return isEncryptedFieldWrapper(auth["accessToken"]) || isEncryptedFieldWrapper(auth["refreshToken"]) || isEncryptedFieldWrapper(identity["nickname"]) || isEncryptedFieldWrapper(identity["uin"]) || isEncryptedFieldWrapper(identity["uid"]) || isEncryptedFieldWrapper(identity["enterpriseId"]) || isEncryptedFieldWrapper(auth["domain"]);
+}
+function encryptedCredentialKeyId(text2) {
+  try {
+    const parsed = JSON.parse(text2);
+    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return void 0;
+    const document = parsed;
+    const auth = typeof document["auth"] === "object" && document["auth"] !== null ? document["auth"] : document;
+    for (const field of [auth["accessToken"], auth["refreshToken"]]) {
+      if (isEncryptedFieldWrapper(field)) return encryptedFieldKeyId(field);
+    }
+  } catch {
+  }
+  return void 0;
 }
 function fileRank(path) {
   return isLiveDesktopAuthFileName(authFileName(path)) ? 0 : 1;
@@ -5154,14 +5507,18 @@ function parseOwnDocument(text2, filePath) {
   return {
     ...credential,
     ...credential.expiresAtMs === 0 && legacyExpiry > 0 ? { expiresAtMs: legacyExpiry } : {},
-    source: "dsh"
+    source: "dsh",
+    owner: "plugin"
   };
 }
 function isENOENT(error) {
   return error?.code === "ENOENT";
 }
 function shouldReplaceVaultEntry(candidate, incumbent) {
+  const incumbentOwner = credentialOwnerOf(incumbent.credential);
+  if (isAuthoritativeVaultOwner(incumbentOwner)) return false;
   if (fileRank(candidate.filePath) !== 0) return false;
+  if (incumbentOwner === "desktop") return true;
   const writeMs = incumbent.refreshedAtMs;
   if (writeMs === void 0) return true;
   const issuanceMs = candidate.lastRefreshAtMs;
@@ -5179,7 +5536,7 @@ async function readVaultEntries(dir) {
   }
   for (const name of names) {
     if (!isVaultCredentialFileName(name)) continue;
-    const path = join8(dir, name);
+    const path = join9(dir, name);
     try {
       const parsed = parseVaultDocumentWithWriteTime(await readFile3(path, "utf8"), path);
       if (parsed === void 0) continue;
@@ -5191,16 +5548,28 @@ async function readVaultEntries(dir) {
   }
   return entries;
 }
-async function writeVaultEntry(dir, accountId, credential, refreshedFrom) {
-  const path = join8(dir, `${accountId}.json`);
+async function writeVaultEntry(dir, accountId, credential, refreshedFrom, guard) {
+  const path = join9(dir, `${accountId}.json`);
   await protectCredentialDirectory(vaultRootToHarden(dir));
+  let wrote = false;
   await withFileLock(path, async () => {
+    if (guard !== void 0) {
+      let existing;
+      try {
+        existing = parseVaultDocumentWithWriteTime(await readFile3(path, "utf8"), path);
+      } catch (error) {
+        if (!isENOENT(error)) return;
+      }
+      if (!guard(existing)) return;
+    }
     await writeFileAtomic(path, `${JSON.stringify(vaultDocument(credential, accountId, refreshedFrom), null, 2)}
 `, {
       mode: 384,
       dirMode: 448
     });
+    wrote = true;
   });
+  return wrote;
 }
 function vaultRootToHarden(dir) {
   const parent = dirname2(dir);
@@ -5250,6 +5619,20 @@ async function probeAuthFile(path, resolveAtRestKey) {
     };
   }
   const decrypted = parseWorkBuddyAuth(text2, path, key);
+  const envelopeKeyId = encryptedCredentialKeyId(text2);
+  if (decrypted === void 0 && envelopeKeyId !== void 0 && envelopeKeyId !== deriveAtRestKeyId(key)) {
+    clearAtRestKeyCache();
+    let freshKey;
+    try {
+      freshKey = await resolveAtRestKey();
+    } catch {
+      freshKey = void 0;
+    }
+    if (freshKey !== void 0 && !freshKey.equals(key)) {
+      const retried = parseWorkBuddyAuth(text2, path, freshKey);
+      if (retried !== void 0) return { credential: retried };
+    }
+  }
   return decrypted === void 0 ? { failure: { reason: "invalid", message: "the encrypted credential fields could not be opened with the desktop app's key" } } : { credential: decrypted };
 }
 function isParseableJson(text2) {
@@ -5266,7 +5649,9 @@ async function readAuthFile2(path, resolveAtRestKey) {
 }
 var WorkBuddyCredentialStore = class {
   refresh;
+  onRefreshAudit;
   refreshMarginMs;
+  earlyRefreshEnabled;
   region;
   ownPathExplicit;
   legacyOwnPath;
@@ -5278,7 +5663,7 @@ var WorkBuddyCredentialStore = class {
   resolveAtRestKey;
   desktopPathOverride;
   accountId;
-  inflight;
+  refreshByCredential = /* @__PURE__ */ new Map();
   /**
    * In-flight/completed scan for the CURRENT `readAll` generation.
    *
@@ -5322,13 +5707,15 @@ var WorkBuddyCredentialStore = class {
   rotatedAccountId;
   constructor(options) {
     this.refresh = options.refresh;
-    this.refreshMarginMs = options.refreshMarginMs ?? 5 * 60 * 1e3;
+    this.onRefreshAudit = options.onRefreshAudit;
+    this.refreshMarginMs = options.refreshMarginMs ?? CREDENTIAL_REFRESH_MARGIN_MS;
+    this.earlyRefreshEnabled = options.earlyRefreshEnabled ?? (() => true);
     this.region = options.region;
     this.ownPathExplicit = options.ownPath;
     this.legacyOwnPath = options.legacyOwnPath ?? legacyWorkbuddyOwnAuthPath();
     this.legacyOwnPathExplicit = options.legacyOwnPath;
     this.vaultDirExplicit = options.vaultDir;
-    this.vaultDirResolved = options.vaultDir ?? (options.region !== void 0 ? workbuddyVaultDir(options.region) : join8(resolveDshHome(), WORKBUDDY_VAULT_DIRNAME));
+    this.vaultDirResolved = options.vaultDir ?? (options.region !== void 0 ? workbuddyVaultDir(options.region) : join9(resolveDshHome(), WORKBUDDY_VAULT_DIRNAME));
     this.authDirs = options.authDirs;
     this.desktopPathOverride = options.desktopPath;
     this.resolveAtRestKey = options.resolveAtRestKey ?? readAtRestKey;
@@ -5372,7 +5759,6 @@ var WorkBuddyCredentialStore = class {
   /** Repoint the desktop file or directory; applies on the next read. */
   setDesktopPath(path) {
     this.desktopPathOverride = path;
-    this.inflight = void 0;
     this.invalidateScan();
   }
   /**
@@ -5386,7 +5772,6 @@ var WorkBuddyCredentialStore = class {
    */
   selectAccount(accountId) {
     this.accountId = accountId === "" ? void 0 : accountId;
-    this.inflight = void 0;
     this.invalidateScan();
   }
   /** Selected account id, for diagnostics and route assembly. */
@@ -5411,7 +5796,7 @@ var WorkBuddyCredentialStore = class {
     const fromEnv = process.env[WORKBUDDY_AUTH_FILE_ENV];
     const explicit = this.desktopPathOverride ?? (fromEnv !== void 0 && fromEnv.trim() !== "" ? fromEnv : void 0);
     if (explicit !== void 0) return [explicit];
-    return (this.authDirs ?? defaultDesktopAuthDirs()).flatMap((dir) => WORKBUDDY_LIVE_FILENAMES.map((name) => join8(dir, name)));
+    return (this.authDirs ?? defaultDesktopAuthDirs()).flatMap((dir) => WORKBUDDY_LIVE_FILENAMES.map((name) => join9(dir, name)));
   }
   /** The resolved desktop auth-file path, for diagnostics. */
   desktopAuthPath() {
@@ -5441,14 +5826,14 @@ var WorkBuddyCredentialStore = class {
     const seen = /* @__PURE__ */ new Set();
     for (const dir of dirs) {
       for (const name of WORKBUDDY_LIVE_FILENAMES) {
-        const live = join8(dir, name);
+        const live = join9(dir, name);
         if (!seen.has(live)) {
           seen.add(live);
           files.push(live);
         }
       }
       for (const name of WORKBUDDY_LIVE_FILENAMES) {
-        for (const backup of await this.backupsBeside(join8(dir, name))) {
+        for (const backup of await this.backupsBeside(join9(dir, name))) {
           if (seen.has(backup)) continue;
           seen.add(backup);
           files.push(backup);
@@ -5463,7 +5848,7 @@ var WorkBuddyCredentialStore = class {
     const base = path.slice(dir.length + 1);
     try {
       const entries = await readdir3(dir);
-      return entries.filter((name) => name !== base && name.endsWith(".info")).sort().reverse().map((name) => join8(dir, name));
+      return entries.filter((name) => name !== base && name.endsWith(".info")).sort().reverse().map((name) => join9(dir, name));
     } catch {
       return [];
     }
@@ -5519,11 +5904,17 @@ var WorkBuddyCredentialStore = class {
     const files = await this.candidateFiles();
     const dismissed = await readDismissed(this.vaultDir());
     const byId = /* @__PURE__ */ new Map();
+    const rejectedById = /* @__PURE__ */ new Map();
     for (const file of files) {
-      const credential = await readAuthFile2(file, this.resolveAtRestKey);
-      if (credential === void 0 || !this.matchesRegion(credential.domain)) continue;
+      const raw = await readAuthFile2(file, this.resolveAtRestKey);
+      if (raw === void 0 || !this.matchesRegion(raw.domain)) continue;
+      const credential = { ...raw, owner: "desktop" };
       const id = workbuddyAccountId(credential);
       if (dismissed.has(id)) continue;
+      if (this.isEdgeRejected(credential)) {
+        rejectedById.set(id, credential);
+        continue;
+      }
       const existing = byId.get(id);
       if (existing === void 0) {
         byId.set(id, credential);
@@ -5544,6 +5935,9 @@ var WorkBuddyCredentialStore = class {
       }
     }
     await this.syncVault(byId, dismissed);
+    for (const [id, credential] of rejectedById) {
+      if (!byId.has(id)) byId.set(id, credential);
+    }
     return Object.freeze([...byId.values()]);
   }
   /**
@@ -5564,6 +5958,7 @@ var WorkBuddyCredentialStore = class {
       return;
     }
     let dirReady = false;
+    const rejectedVaultEntries = /* @__PURE__ */ new Map();
     for (const [id, credential] of scan) {
       if (dismissed.has(id)) continue;
       const incumbent = entries.get(id);
@@ -5576,20 +5971,41 @@ var WorkBuddyCredentialStore = class {
           return;
         }
       }
-      await writeVaultEntry(dir, id, credential);
+      const wrote = await this.writeVaultCredential(
+        dir,
+        id,
+        credential,
+        void 0,
+        incumbent === void 0 || incumbent.credential.accessToken !== credential.accessToken,
+        (existing) => existing === void 0 || shouldReplaceVaultEntry(credential, existing)
+      );
+      if (!wrote) continue;
       entries.set(id, { credential: { ...credential, source: "dsh" }, refreshedAtMs: Date.now() });
     }
     for (const [id, entry] of entries) {
       if (!this.matchesRegion(entry.credential.domain)) continue;
       const existing = scan.get(id);
       if (dismissed.has(id)) continue;
+      if (this.isEdgeRejected(entry.credential)) {
+        rejectedVaultEntries.set(id, entry.credential);
+        continue;
+      }
       if (existing === void 0) {
         scan.set(id, entry.credential);
+      } else if (isAuthoritativeVaultOwner(credentialOwnerOf(entry.credential))) {
+        scan.set(id, entry.credential);
+      } else if (credentialOwnerOf(entry.credential) === "desktop" && fileRank(existing.filePath) === 0) {
+        scan.set(id, existing);
       } else if (entry.refreshedFrom !== void 0 && entry.refreshedFrom === authFileName(existing.filePath)) {
+        scan.set(id, entry.credential);
+      } else if (entry.credential.lastRefreshAtMs !== void 0 && existing.lastRefreshAtMs !== void 0 && entry.credential.lastRefreshAtMs > existing.lastRefreshAtMs) {
         scan.set(id, entry.credential);
       } else if (fileRank(existing.filePath) !== 0) {
         scan.set(id, entry.credential);
       }
+    }
+    for (const [id, credential] of rejectedVaultEntries) {
+      if (!scan.has(id)) scan.set(id, credential);
     }
   }
   /**
@@ -5601,7 +6017,9 @@ var WorkBuddyCredentialStore = class {
    */
   preferred(credentials) {
     if (credentials.length === 0) return void 0;
-    return credentials.reduce((best, credential) => isFresher(credential, best) ? credential : best);
+    const usable = credentials.filter((credential) => readOnlyOwnerOf(credential) === void 0 || !isCredentialExpired(credential));
+    const candidates = usable.length > 0 ? usable : credentials;
+    return candidates.reduce((best, credential) => isFresher(credential, best) ? credential : best);
   }
   /**
    * Token-free account list for the plugin card.
@@ -5652,7 +6070,9 @@ var WorkBuddyCredentialStore = class {
         domain: credential.domain,
         ...credential.enterpriseId === void 0 || credential.enterpriseId === "" ? {} : { enterprise: true },
         source: credential.source,
+        credentialOwner: credentialOwnerOf(credential),
         tokenExpiresAtMs: credential.expiresAtMs,
+        ...credential.lastRefreshAtMs === void 0 ? {} : { credentialIssuedAtMs: credential.lastRefreshAtMs },
         filePath: credential.filePath,
         // A live rotation is what `current()` returns, so it is what the card
         // must mark; without it the row and the billed account drifted apart on
@@ -5744,17 +6164,152 @@ var WorkBuddyCredentialStore = class {
     const credentials = await this.readAll();
     return credentials.find((credential) => workbuddyAccountId(credential) === accountId);
   }
+  /**
+   * Credential CONTENT rejected by the edge gateway during this process (#404),
+   * keyed by the path it was read from. The value is the refused access token
+   * (in memory only, never serialized), or `null` for the legacy path-only
+   * demotion used by callers that have no credential.
+   *
+   * This is not a revocation verdict: it only lets another credential for the
+   * SAME account (usually the vault copy) serve instead. If no alternative
+   * exists the refused credential is restored to the scan so the user still
+   * sees the informative 401. Binding to the token matters because the desktop
+   * app and plugin refreshes rewrite the SAME path: a path-only set kept hiding
+   * the replacement token, so reopening WorkBuddy could not restore service.
+   */
+  edgeRejectedFiles = /* @__PURE__ */ new Map();
+  /** Whether this exact credential content is still under an edge refusal. */
+  isEdgeRejected(credential) {
+    const rejected = this.edgeRejectedFiles.get(credential.filePath);
+    return rejected !== void 0 && (rejected === null || rejected === credential.accessToken);
+  }
+  /**
+   * Demote one refused credential after an edge-auth 401; never revokes the
+   * account. New content at the same path is not demoted, so an app sign-in or
+   * a successful refresh written there is picked up by the next scan.
+   */
+  demoteEdgeRejectedFile(filePath, rejectedAccessToken) {
+    if (filePath === void 0 || filePath === "") return;
+    this.edgeRejectedFiles.set(filePath, rejectedAccessToken ?? null);
+    this.invalidateScan();
+  }
+  /**
+   * Replace one vault entry and forget the edge rejection of that exact path.
+   *
+   * Demotion describes the CONTENT that was refused, not the path forever. Every
+   * successful writer goes through here so a new OAuth login, refresh, or scan
+   * write cannot leave the replacement hidden by the previous token's rejection.
+   * Callers invoke it only for a real add/refresh or a scan write approved by
+   * `shouldReplaceVaultEntry`; a failed write leaves the rejection in place.
+   */
+  async writeVaultCredential(dir, accountId, credential, refreshedFrom, clearRejection = true, guard) {
+    const path = join9(dir, `${accountId}.json`);
+    const wrote = await writeVaultEntry(dir, accountId, credential, refreshedFrom, guard);
+    if (wrote && clearRejection) this.edgeRejectedFiles.delete(path);
+    return wrote;
+  }
+  /**
+   * A credential for ONE account, usable for an upstream call: refreshed on
+   * demand, WITHOUT changing the region's selection (issue #373).
+   *
+   * `credentialFor()` is deliberately read-only (recovery probes need to test
+   * another account without touching the selected one), and `resolve()` only
+   * ever refreshes the CURRENT account. Batch paths (check-in, pool probe,
+   * growth redeem, credits) address arbitrary members through `credentialFor`,
+   * so an EXPIRED token was sent straight upstream and refused at the edge —
+   * while the local file already carried the expiry and a refresh token. This
+   * seam adds "refreshed on demand" without the selection side effect: a
+   * refresh writes the vault entry for THAT account, never `accounts.<region>`.
+   *
+   * Read-only owners (desktop/import) are never refreshed here: inside the
+   * early window the still-valid token is returned unchanged, and once expired
+   * this rejects with {@link WorkBuddyReadOnlyCredentialError}.
+   *
+   * Selected, batch and session-recovery reads share a pending refresh for
+   * the same token pair. Other accounts and newer logins proceed independently.
+   */
+  async credentialForUse(accountId, reason = "on-demand") {
+    const credential = await this.credentialFor(accountId);
+    if (credential === void 0 || !this.needsRefresh(credential)) return credential;
+    const readOnly = readOnlyOwnerOf(credential);
+    if (readOnly !== void 0) {
+      if (isCredentialExpired(credential)) {
+        this.auditRefresh(credential, "blocked", reason);
+        throw new WorkBuddyReadOnlyCredentialError(readOnly);
+      }
+      return credential;
+    }
+    return await this.renewCredentialForUse(credential, reason);
+  }
+  /**
+   * Force a refresh for a renewable credential after the upstream rejected its
+   * current token, e.g. a session-dead web-search response. Unlike
+   * {@link credentialForUse}, this does not wait for the expiry margin.
+   *
+   * Read-only owners are rejected here before any network call, and the
+   * refreshed token is persisted through the same guarded vault write as every
+   * other plugin renewal.
+   */
+  async renewCredentialForUse(credential, reason = "on-demand") {
+    const readOnly = readOnlyOwnerOf(credential);
+    if (readOnly !== void 0) {
+      this.auditRefresh(credential, "blocked", reason);
+      throw new WorkBuddyReadOnlyCredentialError(readOnly);
+    }
+    const key = createHash4("sha256").update(JSON.stringify([
+      workbuddyAccountId(credential),
+      credential.accessToken,
+      credential.refreshToken
+    ])).digest("hex");
+    let task = this.refreshByCredential.get(key);
+    if (task === void 0) {
+      task = this.refreshNow(credential, reason).finally(() => {
+        this.refreshByCredential.delete(key);
+      });
+      this.refreshByCredential.set(key, task);
+    }
+    return await task;
+  }
+  /**
+   * Obtain a usable credential after an upstream session-dead response, used by
+   * paths such as web search that may retry once.
+   *
+   * Renewable owners go through the normal refresh and persistence path. A
+   * desktop credential is never refreshed here: re-scan the desktop source once
+   * in case the app already wrote a newer token, otherwise surface the
+   * read-only error. Imported credentials cannot be refreshed by design.
+   */
+  async refreshAfterSessionDead(credential) {
+    const owner = credentialOwnerOf(credential);
+    if (isRenewableCredentialOwner(owner)) return await this.renewCredentialForUse(credential, "session-dead");
+    if (owner === "desktop") {
+      this.invalidateScan();
+      const latest = await this.credentialFor(workbuddyAccountId(credential));
+      if (latest !== void 0 && credentialOwnerOf(latest) === "desktop" && isLiveDesktopAuthFileName(authFileName(latest.filePath)) && latest.accessToken !== credential.accessToken && !isCredentialExpired(latest)) {
+        return latest;
+      }
+      this.auditRefresh(credential, "blocked", "session-dead");
+      throw new WorkBuddyReadOnlyCredentialError("desktop");
+    }
+    this.auditRefresh(credential, "blocked", "session-dead");
+    throw new WorkBuddyReadOnlyCredentialError("import");
+  }
   /** The credential to send upstream: {@link current}, refreshed on demand. */
-  async resolve() {
+  async resolve(reason = "selected") {
     const credential = await this.current();
     if (credential === void 0) {
       throw await this.describeMissingCredential();
     }
     if (!this.needsRefresh(credential)) return credential;
-    this.inflight ??= this.refreshNow(credential).finally(() => {
-      this.inflight = void 0;
-    });
-    return this.inflight;
+    const readOnly = readOnlyOwnerOf(credential);
+    if (readOnly !== void 0) {
+      if (isCredentialExpired(credential)) {
+        this.auditRefresh(credential, "blocked", reason);
+        throw new WorkBuddyReadOnlyCredentialError(readOnly);
+      }
+      return credential;
+    }
+    return await this.renewCredentialForUse(credential, reason);
   }
   /**
    * WHY no credential resolved, as the error to throw.
@@ -5812,17 +6367,21 @@ var WorkBuddyCredentialStore = class {
    *
    * Returns the account id so the card can offer to select it right away.
    */
-  async addOAuthAccount(credential) {
+  async addOAuthAccount(credential, owner = "plugin") {
     const id = workbuddyAccountId(credential);
     const dir = this.vaultDir();
     await mkdir4(dir, { recursive: true });
-    await writeVaultEntry(dir, id, {
+    await this.writeVaultCredential(dir, id, {
       ...credential,
+      // OAuth sign-in is an issuance event too. Imports already carry the
+      // original issuance time and must keep it; only a fresh login without one
+      // gets stamped now.
+      lastRefreshAtMs: credential.lastRefreshAtMs ?? Date.now(),
       source: "dsh",
-      filePath: join8(dir, `${id}.json`)
+      owner,
+      filePath: join9(dir, `${id}.json`)
     });
     await this.forgetDismissal(dir, id);
-    this.inflight = void 0;
     this.invalidateScan();
     return id;
   }
@@ -5875,10 +6434,9 @@ var WorkBuddyCredentialStore = class {
    * showing a button that appears to have done nothing.
    */
   async clearDismissals() {
-    this.inflight = void 0;
     this.invalidateScan();
     const dir = this.vaultDir();
-    const path = join8(dir, VAULT_DISMISSED_FILENAME);
+    const path = join9(dir, VAULT_DISMISSED_FILENAME);
     try {
       await rm3(path, { force: true });
     } catch {
@@ -5913,7 +6471,7 @@ var WorkBuddyCredentialStore = class {
     if (!VAULT_ACCOUNT_ID_RE.test(accountId)) {
       throw new Error(`workbuddy: refusing to remove '${accountId}': not a vault account id`);
     }
-    const path = join8(this.vaultDir(), `${accountId}.json`);
+    const path = join9(this.vaultDir(), `${accountId}.json`);
     const removed = await withFileLock(path, async () => {
       let existed = true;
       try {
@@ -5940,7 +6498,6 @@ var WorkBuddyCredentialStore = class {
       }
     } catch {
     }
-    this.inflight = void 0;
     this.invalidateScan();
     return removed;
   }
@@ -5959,35 +6516,125 @@ var WorkBuddyCredentialStore = class {
     await rm3(this.vaultDir(), { recursive: true, force: true });
     this.invalidateScan();
   }
-  needsRefresh(credential) {
-    if (credential.expiresAtMs <= 0) return true;
-    return Date.now() + this.refreshMarginMs >= credential.expiresAtMs;
+  /**
+   * How early to refresh one credential, in milliseconds.
+   *
+   * `min(refreshMarginMs, lifetime x 25%)` — see both constants for why the
+   * ratio half exists. The `Ms` suffix is in the name because every caller
+   * compares this against an epoch difference; a bare "margin" reads like a
+   * duration in some other unit at each call site.
+   *
+   * The lifetime is `expiresAtMs - lastRefreshAtMs`, the upstream's own
+   * issuance time. When that is unknown (records imported from another tool,
+   * older writes) there is nothing to scale by, so the fixed margin is used
+   * unchanged rather than guessed at: a missing field must not silently
+   * produce a zero threshold, which would mean "never refresh".
+   */
+  refreshMarginMsFor(credential) {
+    const issuedAt = credential.lastRefreshAtMs ?? 0;
+    const lifetime = issuedAt > 0 && credential.expiresAtMs > issuedAt ? credential.expiresAtMs - issuedAt : 0;
+    if (lifetime <= 0) return this.refreshMarginMs;
+    return Math.min(this.refreshMarginMs, lifetime * CREDENTIAL_REFRESH_MARGIN_RATIO);
   }
-  async refreshNow(credential) {
+  /**
+   * Whether handing this credential out requires a refresh first.
+   *
+   * Switch ON: the early-refresh window `min(fixed margin, lifetime x 25%)` —
+   * the historical behaviour. Switch OFF: only an actually expired credential
+   * (or one whose expiry is unknown) is refreshed, on demand; a still-valid
+   * credential inside the window is returned unchanged. The switch turns off
+   * EARLY renewal, not the recovery of an already-expired login.
+   *
+   * Read the switch on EVERY call rather than caching it: the config object is
+   * live, and turning the switch off must stop the very next hand-out.
+   */
+  needsRefresh(credential) {
+    const nowMs = Date.now();
+    if (credential.expiresAtMs <= 0 || nowMs >= credential.expiresAtMs) return true;
+    if (!this.earlyRefreshEnabled()) return false;
+    return nowMs + this.refreshMarginMsFor(credential) >= credential.expiresAtMs;
+  }
+  auditRefresh(credential, outcome, reason, early = credential.expiresAtMs > Date.now() && this.needsRefresh(credential)) {
+    try {
+      this.onRefreshAudit?.({
+        outcome,
+        reason,
+        owner: credentialOwnerOf(credential),
+        source: credential.source,
+        accountId: workbuddyAccountId(credential),
+        file: this.refreshAuditFile(credential),
+        expiresAtMs: credential.expiresAtMs,
+        ...credential.lastRefreshAtMs === void 0 ? {} : { lastRefreshAtMs: credential.lastRefreshAtMs },
+        early
+      });
+    } catch {
+    }
+  }
+  refreshAuditFile(credential) {
+    const name = authFileName(credential.filePath);
+    if (isLiveDesktopAuthFileName(name)) return "desktop-live";
+    if (name.endsWith(".info")) return "desktop-backup";
+    if (credential.filePath === join9(this.vaultDirResolved, `${workbuddyAccountId(credential)}.json`)) return "vault";
+    if (credential.filePath === this.legacyOwnPath || this.ownCandidates().includes(credential.filePath)) return "legacy-own";
+    return "custom";
+  }
+  async refreshNow(credential, reason) {
+    const early = credential.expiresAtMs > Date.now() && this.needsRefresh(credential);
+    const readOnly = readOnlyOwnerOf(credential);
+    if (readOnly !== void 0) {
+      this.auditRefresh(credential, "blocked", reason, early);
+      throw new WorkBuddyReadOnlyCredentialError(readOnly);
+    }
     if (credential.refreshToken === "") {
-      if (credential.expiresAtMs > Date.now() + 3e4) return credential;
+      if (credential.expiresAtMs > Date.now() + 3e4) {
+        this.auditRefresh(credential, "skipped", reason, early);
+        return credential;
+      }
+      this.auditRefresh(credential, "failed", reason, early);
       throw new Error("workbuddy: access token expired and no refresh token is stored; sign in again in the WorkBuddy desktop app");
     }
+    this.auditRefresh(credential, "started", reason, early);
     try {
       const outcome = await this.refresh(credential);
+      const now = Date.now();
       const refreshed = {
         ...credential,
         accessToken: outcome.accessToken,
         ...outcome.refreshToken === void 0 ? {} : { refreshToken: outcome.refreshToken },
-        expiresAtMs: outcome.expiresInSec !== void 0 ? Date.now() + outcome.expiresInSec * 1e3 : credential.expiresAtMs,
+        expiresAtMs: outcome.expiresInSec !== void 0 ? now + outcome.expiresInSec * 1e3 : credential.expiresAtMs,
+        // #402: the refresh endpoint rotates the refresh token too. Keeping the
+        // previous `refreshExpiresAtMs` made every refreshed credential claim a
+        // stale refresh-token expiry (observed 28 days behind the token's own exp).
+        ...outcome.refreshExpiresInSec === void 0 ? {} : { refreshExpiresAtMs: now + outcome.refreshExpiresInSec * 1e3 },
         ...outcome.domain === void 0 || outcome.domain === "" ? {} : { domain: outcome.domain },
-        source: "dsh"
+        // Stamped HERE because this is the only place that knows a refresh
+        // actually happened. Without it the next read sees a fresh
+        // `expiresAtMs` next to the OLD issuance time, which makes the token
+        // lifetime read as "since the epoch" and silently disables the ratio
+        // cap in `refreshMarginMsFor` — the field the cap depends on would
+        // never be written by the very path that needs it.
+        lastRefreshAtMs: now,
+        source: "dsh",
+        // The refresh path is reached only for plugin-owned credentials. Keep
+        // that ownership on the newly issued token pair.
+        owner: credentialOwnerOf(credential)
       };
       this.invalidateScan();
-      await writeVaultEntry(
+      await this.writeVaultCredential(
         this.vaultDir(),
         workbuddyAccountId(credential),
         refreshed,
-        credential.filePath
-      ).catch(() => {
+        credential.filePath,
+        true,
+        (existing) => existing === void 0 || existing.credential.accessToken === credential.accessToken && existing.credential.refreshToken === credential.refreshToken && credentialOwnerOf(existing.credential) === credentialOwnerOf(credential)
+      ).then(() => {
+        this.invalidateScan();
+      }).catch(() => {
       });
+      this.auditRefresh(credential, "succeeded", reason, early);
       return refreshed;
     } catch (error) {
+      this.auditRefresh(credential, "failed", reason, early);
       if (credential.expiresAtMs > Date.now() + 3e4) return credential;
       if (isCredentialRejectedError(error)) throw error;
       throw new Error(
@@ -6091,7 +6738,7 @@ var WorkBuddyCredentialStore = class {
     try {
       const names = await readdir3(this.vaultDir());
       for (const name of names.filter(isVaultCredentialFileName)) {
-        const path = join8(this.vaultDir(), name);
+        const path = join9(this.vaultDir(), name);
         tried.push(path);
         let text2;
         try {
@@ -6150,6 +6797,18 @@ function creditCount(value) {
 }
 var BODY_REPORT_MAX_BYTES = 32 * 1024 * 1024;
 var USAGE_ATTACH_TAIL_BYTES = 1024 * 1024;
+
+// src/vendor/turn-credit-capture.ts
+import { AsyncLocalStorage } from "node:async_hooks";
+var WORKBUDDY_CREDIT_HEADER = "x-dsh-workbuddy-credit-request";
+var current = new AsyncLocalStorage();
+var pending = /* @__PURE__ */ new Map();
+function recordWorkBuddyCredit(id, credit) {
+  const capture = typeof id === "string" ? pending.get(id) : void 0;
+  if (capture === void 0 || !Number.isFinite(credit) || credit < 0) return;
+  const total = (capture.credits ?? 0) + credit;
+  if (Number.isFinite(total)) capture.credits = total;
+}
 
 // src/vendor/loopback.ts
 import { isIP } from "node:net";
@@ -7369,6 +8028,32 @@ function finish(parts, calls, state) {
   return outcome;
 }
 
+// src/vendor/probe.ts
+var MODEL_BUSY_COOLDOWN_MS = 2 * 6e4;
+var RESET_STAMP = String.raw`(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2}):(\d{2})\s*UTC\s*([+-])(\d{1,2})(?::?(\d{2}))?`;
+var UPSTREAM_RESET_PATTERN_ZH = new RegExp(`\u5C06\u5728?\\s*${RESET_STAMP}[\\s\\S]*?\u91CD\u7F6E`, "u");
+var UPSTREAM_RESET_PATTERN_EN = new RegExp(`(?:reset|resets|refresh|refreshes)\\s+(?:at|on)\\s+${RESET_STAMP}`, "iu");
+function parseUpstreamResetAt(message) {
+  const match = UPSTREAM_RESET_PATTERN_ZH.exec(message) ?? UPSTREAM_RESET_PATTERN_EN.exec(message);
+  if (match === null) return void 0;
+  const [, year, month, day, hour, minute, second, sign, offsetHours, offsetMinutes] = match;
+  const offsetTotalMinutes = (sign === "-" ? -1 : 1) * (Number(offsetHours) * 60 + Number(offsetMinutes ?? "0"));
+  const utcMs = Date.UTC(
+    Number(year),
+    Number(month) - 1,
+    Number(day),
+    Number(hour),
+    Number(minute),
+    Number(second)
+  );
+  const parsed = new Date(utcMs);
+  if (parsed.getUTCFullYear() !== Number(year) || parsed.getUTCMonth() !== Number(month) - 1 || parsed.getUTCDate() !== Number(day) || parsed.getUTCHours() !== Number(hour) || parsed.getUTCMinutes() !== Number(minute) || parsed.getUTCSeconds() !== Number(second)) {
+    return void 0;
+  }
+  if (Math.abs(offsetTotalMinutes) > 14 * 60) return void 0;
+  return utcMs - offsetTotalMinutes * 6e4;
+}
+
 // src/vendor/shim.ts
 var REQUEST_BODY_LIMIT = 64 * 1024 * 1024;
 var FAILOVER_ACCOUNT_GAP_MS = 2e3;
@@ -7395,6 +8080,10 @@ var KIND_STATUS = {
   // moving), and for `6021`/`6022` the sentence says what to do instead.
   model_queue: 429,
   not_found: 502,
+  // #379: a retired model id (11102) is a model fact, not a billed request the
+  // host can retry on another account. Surface it as 502 so the host sees an
+  // unavailable model rather than a malformed request.
+  model_not_found: 502,
   server: 502,
   // 401, because that IS what the gateway answered (issue #316). Kept separate
   // from `session_dead`, which also surfaces as 401: the status is a fact about
@@ -7403,11 +8092,17 @@ var KIND_STATUS = {
   gateway_auth: 401,
   client: 400
 };
-var KIND_HOST_CODE = {
-  soft_rate: "quota_exceeded"
-};
+var KIND_HOST_CODE = {};
 function hostErrorCode(kind) {
   return KIND_HOST_CODE[kind] ?? kind;
+}
+function softRateErrorHeaders(message, nowMs = Date.now()) {
+  const headers = { "x-should-retry": "false" };
+  const resetAtMs = parseUpstreamResetAt(message);
+  if (resetAtMs !== void 0 && resetAtMs > nowMs) {
+    headers["retry-after"] = String(Math.max(1, Math.ceil((resetAtMs - nowMs) / 1e3)));
+  }
+  return headers;
 }
 function writeJson(res, status, body, headers) {
   const payload = JSON.stringify(body);
@@ -7456,16 +8151,20 @@ function readBody(req) {
   });
 }
 var RecoveryStream = class {
-  constructor(res, gate, logger, notice, onUsage) {
+  constructor(res, gate, logger, notice, onUsage, onStreamSummary, onCredit) {
     this.res = res;
     this.logger = logger;
     this.onUsage = onUsage;
+    this.onStreamSummary = onStreamSummary;
+    this.onCredit = onCredit;
     this.buffer = gate === void 0 ? void 0 : new DsmlStreamBuffer(gate);
     this.notice = notice;
   }
   res;
   logger;
   onUsage;
+  onStreamSummary;
+  onCredit;
   carry = "";
   decoder = new TextDecoder("utf-8");
   /** Frames received after the hold began, in arrival order. */
@@ -7626,6 +8325,7 @@ var RecoveryStream = class {
     }
     this.closeWindow();
     if (!this.sawDone && this.res.writable) this.emitFrame("data: [DONE]\n\n");
+    this.reportStreamSummary();
     if (this.res.writable) this.res.end();
   }
   /** Drop held bytes without writing them (used when a retry replaced them). */
@@ -7654,6 +8354,11 @@ var RecoveryStream = class {
   }
   /** Whether a usage measurement has already been reported for this stream. */
   usageReported = false;
+  creditReported = false;
+  /** Reasoning fields observed in upstream SSE frames (#392), counts only. */
+  responseReasoningFrames = 0;
+  responseReasoningChars = 0;
+  streamSummaryReported = false;
   /**
    * Read the upstream's token counts out of one parsed chunk and report them.
    *
@@ -7669,14 +8374,32 @@ var RecoveryStream = class {
    *     difference.
    */
   noteUsage(chunk) {
-    if (this.usageReported || this.onUsage === void 0) return;
+    if ((this.usageReported || this.onUsage === void 0) && (this.creditReported || this.onCredit === void 0)) return;
     const usage = usageOfChunk(chunk);
     if (usage === void 0) return;
+    if (!this.creditReported && this.onCredit !== void 0 && usage.credit !== void 0) {
+      this.creditReported = true;
+      this.onCredit(usage.credit);
+    }
+    if (this.usageReported || this.onUsage === void 0) return;
     this.usageReported = true;
     try {
       this.onUsage(usage);
     } catch (error) {
       this.logger?.warn("dsh-connect-workbuddy: usage report failed", error);
+    }
+  }
+  /** Report response-side reasoning counts once, without retaining any text. */
+  reportStreamSummary() {
+    if (this.streamSummaryReported || this.onStreamSummary === void 0) return;
+    this.streamSummaryReported = true;
+    try {
+      this.onStreamSummary({
+        frames: this.responseReasoningFrames,
+        chars: this.responseReasoningChars
+      });
+    } catch (error) {
+      this.logger?.warn("dsh-connect-workbuddy: stream summary report failed", error);
     }
   }
   /** Handle one complete frame, rewriting it only when recovery produced something. */
@@ -7711,6 +8434,15 @@ var RecoveryStream = class {
     if (delta === void 0) {
       this.send(frame, false);
       return;
+    }
+    let reasoningChars = 0;
+    for (const field of ["reasoning_content", "reasoning", "reasoning_text"]) {
+      const value = delta[field];
+      if (typeof value === "string" && value !== "") reasoningChars += value.length;
+    }
+    if (reasoningChars > 0) {
+      this.responseReasoningFrames += 1;
+      this.responseReasoningChars += reasoningChars;
     }
     const nativeCalls = delta["tool_calls"];
     if (Array.isArray(nativeCalls) && nativeCalls.length > 0) {
@@ -7843,9 +8575,9 @@ var RecoveryStream = class {
    */
   closeWindow() {
     this.windowClosed = true;
-    const pending = this.held;
+    const pending2 = this.held;
     this.held = [];
-    for (const entry of pending) this.emitFrame(entry.frame);
+    for (const entry of pending2) this.emitFrame(entry.frame);
   }
 };
 function dataPayload(frame) {
@@ -8020,11 +8752,11 @@ async function clientRefusesPort(port) {
   }
 }
 function isBadPortRefusal(error) {
-  let current = error;
+  let current2 = error;
   for (let depth = 0; depth < 4; depth++) {
-    if (!(current instanceof Error)) return false;
-    if (current.message === "bad port") return true;
-    current = current.cause;
+    if (!(current2 instanceof Error)) return false;
+    if (current2.message === "bad port") return true;
+    current2 = current2.cause;
   }
   return false;
 }
@@ -8091,6 +8823,7 @@ function createWorkBuddyShim(options) {
   const onAccountFailure = options.onAccountFailure;
   const onRequestBody = options.onRequestBody;
   const onUpstreamUsage = options.onUpstreamUsage;
+  const onStreamSummary = options.onStreamSummary;
   const onRequestModel = options.onRequestModel;
   const channelPerturbation = options.channelPerturbation ?? "failure";
   const keepPromptLastEnabled = options.keepPromptLast === true;
@@ -8105,6 +8838,7 @@ function createWorkBuddyShim(options) {
   };
   const SHARED_SECRET = options.token !== void 0 && options.token !== "" ? options.token : randomBytes4(32).toString("base64url");
   let channelNeedsPerturbation = false;
+  let channelNeedsSystemHead = false;
   function bearerOk(req) {
     const header = req.headers.authorization;
     if (typeof header !== "string") return false;
@@ -8205,7 +8939,7 @@ function createWorkBuddyShim(options) {
     }
   }
   function isFailoverWorthy(kind) {
-    return kind !== "client" && kind !== "model_busy" && kind !== "channel_reject" && kind !== "model_queue" && kind !== "gateway_auth";
+    return kind !== "client" && kind !== "model_busy" && kind !== "channel_reject" && kind !== "model_queue" && kind !== "gateway_auth" && kind !== "model_not_found";
   }
   async function chatCompletions(req, res) {
     if (!isJsonContentType(req)) {
@@ -8239,16 +8973,22 @@ function createWorkBuddyShim(options) {
         logger?.warn("dsh-connect-workbuddy: request-model report failed", error);
       }
     }
+    const systemHeaded = channelNeedsSystemHead ? forceSystemHead(prepared) ?? prepared : prepared;
+    const startPerturbed = channelPerturbation === "always" || channelNeedsPerturbation;
+    const preferred = startPerturbed ? perturbChannelFingerprints(systemHeaded, channelPerturbation === "always") ?? systemHeaded : systemHeaded;
     if (onRequestBody !== void 0) {
       try {
-        onRequestBody(prepared);
+        onRequestBody(preferred, raw);
       } catch (error) {
         logger?.warn("dsh-connect-workbuddy: body report failed", error);
       }
     }
-    const startPerturbed = channelPerturbation === "always" || channelNeedsPerturbation;
-    const preferred = startPerturbed ? perturbChannelFingerprints(prepared, channelPerturbation === "always") ?? prepared : prepared;
     let result = await client.chatStream(credential, preferred, controller.signal, sessionConversationId);
+    if (channelNeedsSystemHead && !result.ok && result.kind === "channel_reject") {
+      channelNeedsSystemHead = false;
+      logger?.warn("dsh-connect-workbuddy: a system-forced body was refused too; clearing the learned head preference and retrying from the plain form");
+      result = await client.chatStream(credential, prepared, controller.signal, sessionConversationId);
+    }
     if (channelNeedsPerturbation && !result.ok && result.kind === "channel_reject") {
       channelNeedsPerturbation = false;
       logger?.warn("dsh-connect-workbuddy: a perturbed body was refused too; clearing the learned preference and retrying from the plain form");
@@ -8260,43 +9000,44 @@ function createWorkBuddyShim(options) {
     let retriedWithBlindHead = false;
     const rescueChannelReject = async (initial) => {
       if (initial.ok || initial.kind !== "channel_reject" || controller.signal.aborted) return initial;
-      let current = initial;
+      let current2 = initial;
       const forced = forceSystemHead(prepared);
       if (forced !== void 0) {
         logger?.warn("dsh-connect-workbuddy: the channel gate refused the body; retrying once with the neutral head on the system opening only");
-        current = await client.chatStream(credential, forced, controller.signal, sessionConversationId);
-        retriedWithSystemHead = !current.ok && current.kind === "channel_reject";
+        current2 = await client.chatStream(credential, forced, controller.signal, sessionConversationId);
+        retriedWithSystemHead = !current2.ok && current2.kind === "channel_reject";
+        if (current2.ok) channelNeedsSystemHead = true;
       }
-      if (!current.ok && current.kind === "channel_reject" && !controller.signal.aborted) {
+      if (!current2.ok && current2.kind === "channel_reject" && !controller.signal.aborted) {
         const rescued = perturbChannelFingerprints(forced ?? prepared);
         if (rescued !== void 0) {
           logger?.warn("dsh-connect-workbuddy: the channel gate refused the body again; retrying once with an invisible perturbation of the scanned text");
-          current = await client.chatStream(credential, rescued, controller.signal, sessionConversationId);
-          retriedWithPerturbation = !current.ok && current.kind === "channel_reject";
-          if (current.ok) channelNeedsPerturbation = true;
+          current2 = await client.chatStream(credential, rescued, controller.signal, sessionConversationId);
+          retriedWithPerturbation = !current2.ok && current2.kind === "channel_reject";
+          if (current2.ok) channelNeedsPerturbation = true;
         }
       }
-      if (!current.ok && current.kind === "channel_reject" && !controller.signal.aborted) {
+      if (!current2.ok && current2.kind === "channel_reject" && !controller.signal.aborted) {
         const dense = perturbChannelFingerprints(forced ?? prepared, true);
         if (dense !== void 0) {
           logger?.warn("dsh-connect-workbuddy: the channel gate refused the sparse perturbation too; retrying once with a dense word-boundary perturbation");
-          current = await client.chatStream(credential, dense, controller.signal, sessionConversationId);
-          retriedWithDensePerturbation = !current.ok && current.kind === "channel_reject";
-          if (current.ok && channelPerturbation === "failure") channelNeedsPerturbation = true;
+          current2 = await client.chatStream(credential, dense, controller.signal, sessionConversationId);
+          retriedWithDensePerturbation = !current2.ok && current2.kind === "channel_reject";
+          if (current2.ok && channelPerturbation === "failure") channelNeedsPerturbation = true;
         }
       }
-      if (!current.ok && current.kind === "channel_reject" && !controller.signal.aborted) {
+      if (!current2.ok && current2.kind === "channel_reject" && !controller.signal.aborted) {
         const blind = forceNeutralHead(forced ?? prepared);
         if (blind !== void 0) {
           logger?.warn("dsh-connect-workbuddy: the system-only head and both perturbations were refused; retrying once with the neutral head forced in front of every opening (including assistant history)");
-          current = await client.chatStream(credential, blind, controller.signal, sessionConversationId);
-          retriedWithBlindHead = !current.ok && current.kind === "channel_reject";
+          current2 = await client.chatStream(credential, blind, controller.signal, sessionConversationId);
+          retriedWithBlindHead = !current2.ok && current2.kind === "channel_reject";
         }
       }
-      if (!current.ok && current.kind === "channel_reject" && !retriedWithSystemHead && !retriedWithPerturbation && !retriedWithDensePerturbation && !retriedWithBlindHead) {
+      if (!current2.ok && current2.kind === "channel_reject" && !retriedWithSystemHead && !retriedWithPerturbation && !retriedWithDensePerturbation && !retriedWithBlindHead) {
         logger?.warn("dsh-connect-workbuddy: the channel gate refused the body, but no rescue transform could change it (every scanned opening already neutral); no retry was spent");
       }
-      return current;
+      return current2;
     };
     result = await rescueChannelReject(result);
     const triedAccountIds = [];
@@ -8362,8 +9103,13 @@ function createWorkBuddyShim(options) {
     if (!result.ok) {
       const note = attemptCount > 1 ? `\uFF08\u5DF2\u5C1D\u8BD5 ${attemptCount} \u4E2A\u8D26\u53F7\uFF09` : "";
       const poolSearched = failoverShortfall !== void 0 && failoverAccount !== void 0 && isFailoverWorthy(result.kind);
-      const shortfall = poolSearched ? await failoverShortfall().catch(() => void 0) : void 0;
-      const why = shortfall === void 0 ? "" : `\uFF1A${shortfall}`;
+      const rawShortfall = poolSearched ? await failoverShortfall().catch(() => void 0) : void 0;
+      const shortfall = typeof rawShortfall === "string" ? { message: rawShortfall, transient: false } : rawShortfall;
+      const why = shortfall === void 0 ? "" : `\uFF1A${shortfall.message}`;
+      const transientPoolFailure = shortfall?.transient === true && result.kind === "hard_credit";
+      const responseKind = transientPoolFailure ? "server" : result.kind;
+      const responseStatus = transientPoolFailure ? 502 : KIND_STATUS[result.kind];
+      const failureHeadline = transientPoolFailure ? `\u6C60\u5185\u8D26\u53F7\u6682\u65F6\u4E0D\u53EF\u7528\uFF0C\u8BF7\u7A0D\u540E\u91CD\u8BD5\uFF08\u6700\u540E\u5C1D\u8BD5\u8D26\u53F7\u8FD4\u56DE ${hostErrorCode(result.kind) ?? result.kind}\uFF09` : failoverReasonText(result);
       const refusedReport = refusedTierReport(result, requestModelId);
       if (refusedReport !== void 0) reportRefusedTier(refusedReport);
       const queue = result.kind === "model_queue" ? parseQueueAnswer(result.message) : void 0;
@@ -8451,10 +9197,11 @@ function createWorkBuddyShim(options) {
       const provenance = (result.kind === "gateway_auth" || result.kind === "session_dead") && result.provenance !== void 0 ? ` \u51ED\u636E\u6765\u6E90\uFF1A${describeProvenance(result.provenance)}\u3002` : "";
       writeOpenAIError(
         res,
-        KIND_STATUS[result.kind],
-        result.kind,
-        `workbuddy \u4E0A\u6E38\u5931\u8D25\uFF1A${failoverReasonText(result)}\uFF08http ${result.status}\uFF09${note}${why}${stamp}\u3002${body}${provenance}`,
-        hostErrorCode(result.kind)
+        responseStatus,
+        responseKind,
+        `workbuddy \u4E0A\u6E38\u5931\u8D25\uFF1A${failureHeadline}\uFF08http ${result.status}\uFF09${note}${why}${stamp}\u3002${body}${provenance}`,
+        hostErrorCode(responseKind),
+        result.kind === "soft_rate" ? softRateErrorHeaders(result.message) : void 0
       );
       return;
     }
@@ -8484,7 +9231,9 @@ function createWorkBuddyShim(options) {
       ...declared.pinnedToolName === void 0 ? {} : { pinnedToolName: declared.pinnedToolName }
     };
     const notice = switchedFrom === void 0 || switchedBecause === void 0 ? void 0 : failoverNoticeText(switchedFrom, switchedBecause);
-    const writer = new RecoveryStream(res, gate, logger, notice, onUpstreamUsage);
+    const creditRequest = req.headers[WORKBUDDY_CREDIT_HEADER];
+    const onCredit = creditRequest === void 0 ? void 0 : (credit) => recordWorkBuddyCredit(creditRequest, credit);
+    const writer = new RecoveryStream(res, gate, logger, notice, onUpstreamUsage, onStreamSummary, onCredit);
     await writer.consume(result.response.body);
     if (gate !== void 0 && !writer.delivered && writer.residueSeen && !controller.signal.aborted) {
       logger?.warn("dsh-connect-workbuddy: the turn produced DSML markup only; retrying it once");
@@ -8494,7 +9243,7 @@ function createWorkBuddyShim(options) {
         const attempt = await client.chatStream(retryCredential, prepared, controller.signal, sessionConversationId);
         if (attempt.ok) {
           writer.discard();
-          const retried = new RecoveryStream(res, gate, logger);
+          const retried = new RecoveryStream(res, gate, logger, void 0, void 0, onStreamSummary, onCredit);
           await retried.consume(attempt.response.body);
           retried.finish();
           reportFailures();

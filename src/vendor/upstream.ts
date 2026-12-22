@@ -42,6 +42,8 @@ import { createDeviceTokenReader } from './device-token.ts'
 import type { DeviceTokenReader } from './device-token.ts'
 import type { TuringTokenSource } from './turing-sdk.ts'
 import { isRouterModelId } from './native-modality.ts'
+import { PRIVATE_DATA_HEADER, privateDataValue } from './private-data.ts'
+import type { PrivateDataValue } from './private-data.ts'
 import { pruneTempDir, TEMP_MEDIA_KEEP } from './temp-files.ts'
 import { parseQueueAnswer } from './queue.ts'
 import {
@@ -165,6 +167,14 @@ export type UpstreamErrorKind =
    */
   | 'model_queue'
   | 'not_found'
+  /**
+   * `11102 service info not found`: the model id is no longer served upstream
+   * (issue #379). It is a fact about the MODEL, not the account — every account
+   * gets it for that id, so benching any of them would empty the whole pool and
+   * hide the real remedy (pick a live model). Unlike `not_found` (an HTTP 404 on
+   * a route), this one must NOT exclude the account.
+   */
+  | 'model_not_found'
   | 'server'
   /**
    * A 401/403 that came from the GATEWAY EDGE rather than the business API
@@ -475,6 +485,8 @@ export interface WorkBuddyRefreshOutcome {
   accessToken: string
   refreshToken?: string
   expiresInSec?: number
+  /** New refresh-token lifetime, when the upstream returns it (#402). */
+  refreshExpiresInSec?: number
   domain?: string
 }
 
@@ -746,8 +758,33 @@ const VIDEO_POLL_INTERVAL_MS = 5_000
  * 掐断，于是用户只看到 `tool call timed out after 600000ms`（issue #187）。
  */
 const VIDEO_POLL_TIMEOUT_MS = 540_000
+/**
+ * 轮询的瞬时传输错误重试（issue #369）：任务已经提交、可能已扣费，一次
+ * `fetch failed` / `ECONNRESET` 就丢单、且错误不带 task id，用户无法事后取回。
+ * 有限三次、1s/2s/4s 退避，且必须在轮询总预算内；调用方 abort 时不重试。
+ */
+const VIDEO_POLL_TRANSIENT_BACKOFF_MS: readonly number[] = [1_000, 2_000, 4_000]
 /** 单条视频下载超时（官方 CLI 用 120s）。 */
 const VIDEO_DOWNLOAD_TIMEOUT_MS = 120_000
+
+/** 可被 signal 中断的 sleep；abort 时以 POLL_TIMEOUT 抛出，绝不吞掉取消。 */
+function sleepForPoll(ms: number, signal: AbortSignal, taskId: string): Promise<void> {
+  return new Promise<void>((resolve, reject) => {
+    if (signal.aborted) {
+      reject(new WorkBuddyVideoError(`workbuddy video: 轮询被取消或超时（task ${taskId}）。`, 'POLL_TIMEOUT'))
+      return
+    }
+    const timer = setTimeout(() => {
+      signal.removeEventListener('abort', onAbort)
+      resolve()
+    }, ms)
+    const onAbort = (): void => {
+      clearTimeout(timer)
+      reject(new WorkBuddyVideoError(`workbuddy video: 轮询被取消或超时（task ${taskId}）。`, 'POLL_TIMEOUT'))
+    }
+    signal.addEventListener('abort', onAbort, { once: true })
+  })
+}
 
 
 /**
@@ -1098,6 +1135,15 @@ export function isUndecodablePolicyBody(body: string): boolean {
  * {@link statesBusinessCode}.
  */
 const MODEL_BUSY_CODE = 14003
+
+/**
+ * Business code for "model service info not found" (issue #379): the upstream no
+ * longer serves that model id. A local `lastCatalog` snapshot can keep a retired
+ * id alive, and a probe aimed at it answers 11102 for EVERY account. The code is
+ * matched before the plain status branches for the same reason as `model_busy`:
+ * it is a fact about the model, so it must never bench an account.
+ */
+const MODEL_NOT_FOUND_CODE = 11102
 
 /**
  * Business code of the gateway's CHANNEL gate (`11128`, "Illegal API invocation
@@ -1658,6 +1704,10 @@ export function classifyUpstreamError(status: number, body: string): UpstreamErr
   // credit" alongside a throttling code) still reads as the actionable,
   // wallet-shaped failure: the user must top up, not retry.
   if (isModelBusyBody(body)) return 'model_busy'
+  // #379: a retired model id produces 11102 on EVERY account. File it by code
+  // as a model fact, before the plain 400 → `client` fallback that made the pool
+  // bench all accounts and report "no available account" for a dead model.
+  if (statesBusinessCode(body, MODEL_NOT_FOUND_CODE)) return 'model_not_found'
   // BEFORE the plain status branches, for the same reason as `model_busy`: a
   // queue condition is a BUSINESS CODE and the HTTP status it rides on is
   // incidental. Measured on the OpenAI-compatible channel it arrives with 200,
@@ -1932,6 +1982,12 @@ function legacyCommonHeaders(credential: WorkBuddyCredential): Record<string, st
  *
  * 目前只有 chat 一条路径用它（`chatStream` 与 `probeChat`，两者是同一个合同）。
  * 元数据读与维护跳走 `legacyCommonHeaders`，见那条注释里的边界说明。
+ *
+ * `X-Private-Data` 也在这里发，且**不受 `wireProfile` 分档影响**：它答的不是
+ * "谁在说话"，而是"这段对话能不能拿去改进模型"。`conservative` 档的契约是客户端
+ * 身份逐字节还原，而这条是用户对上游的许可——为排查 11128 切回退档的人不该顺手
+ * 放弃自己关掉的开关。只在带用户正文的路径上发（chat 家族、生图）；refresh /
+ * billing / 元数据读不带。
  */
 function commonHeaders(
   credential: WorkBuddyCredential,
@@ -1944,6 +2000,8 @@ function commonHeaders(
     headers['X-CodeBuddy-Request'] = '1'
     headers['Accept-Language'] = acceptLanguageOf(credential)
   }
+  // 隐私声明与档位无关，见上面那段。
+  headers[PRIVATE_DATA_HEADER] = privateDataValue(identity.privateData)
   return headers
 }
 
@@ -1977,6 +2035,11 @@ function commonHeaders(
  * those is required: `X-Conversation-Request-ID` and `-Message-ID` are needed
  * alongside `X-Conversation-ID` (that one alone still fails), and each of the
  * extras is satisfied by the triple without it. Hence exactly three.
+ *
+ * `X-Private-Data` rides again, from {@link commonHeaders}, on a different
+ * argument: "not required by the gate" is about admission, not about what the
+ * upstream may do with the text afterwards. The bisect above still holds — it
+ * is why the triple is three headers.
  *
  * VALUES. The gateway does not verify where these ids come from — any well-formed
  * UUID passes — so nothing here is a secret and nothing is persisted.
@@ -2277,6 +2340,11 @@ export interface WorkBuddyWireIdentity {
    * 使用者仍可在配置里设为 `false` 恢复原形状。
    */
   stableConversationId?: boolean
+  /**
+   * 隐私声明头（{@link PRIVATE_DATA_HEADER}）的钉死值，见 `src/private-data.ts`。
+   * 缺席即现读本机设置。这是测试注入口，不是开关。
+   */
+  privateData?: PrivateDataValue
   /**
    * 出站头档位，缺省 {@link DEFAULT_WIRE_PROFILE}。
    *
@@ -2656,6 +2724,8 @@ function imageHeaders(
     ...attributionHeaders(identity),
     ...deviceHeaders(credential, identity),
     ...conversationHeaders('image', identity),
+    // 生图提示词也是用户内容，同样需要这条隐私声明。
+    [PRIVATE_DATA_HEADER]: privateDataValue(identity.privateData),
   }
 }
 
@@ -4425,7 +4495,39 @@ export function prepareChatBody(source: string, options?: PrepareChatBodyOptions
   // the CN gateway answers with 11129 / 11133.
   normalizeToolSchemas(obj)
   dropRefusedReasoning(obj)
+  // Issue #390: last step, after every rewrite above, so no scrub can strip it.
+  mirrorReasoningContentField(obj)
   return JSON.stringify(obj)
+}
+
+/**
+ * Mirror an assistant message's `reasoning_content` text onto `reasoning` when
+ * the latter is absent (issue #390).
+ *
+ * Measured live against the CN gateway (copilot.tencent.com, hy4flash-free,
+ * 2026-12-15): with one unique codeword carried ONLY in a single history field,
+ * `reasoning_content` -> the model recalls nothing, `reasoning` -> it recalls
+ * the codeword, `reasoning_text` -> nothing. pi-ai's OpenAI serializer emits
+ * history reasoning under the field named by the block's `thinkingSignature`
+ * (`reasoning_content` for this vendor), which the gateway forwards but the
+ * model does not recall — so every historical thinking block silently vanishes
+ * from the model's context. Mirroring the faithful field onto the spelling
+ * the gateway actually consumes restores it without touching the original.
+ * Only an ABSENT `reasoning` field is filled. Any existing value — including an
+ * explicit empty string, null, or a non-string value — remains the caller's.
+ */
+function mirrorReasoningContentField(obj: Record<string, unknown>): void {
+  const messages = obj['messages']
+  if (!Array.isArray(messages)) return
+  for (const value of messages) {
+    if (typeof value !== 'object' || value === null || Array.isArray(value)) continue
+    const message = value as Record<string, unknown>
+    if (message['role'] !== 'assistant') continue
+    const rc = message['reasoning_content']
+    if (typeof rc !== 'string' || rc === '') continue
+    if (message['reasoning'] !== undefined) continue
+    message['reasoning'] = rc
+  }
 }
 
 /**
@@ -5266,6 +5368,19 @@ export interface WorkBuddyCredentialProvenance {
 }
 
 /**
+ * Observer for an edge-auth refusal.
+ *
+ * The provenance is the PUBLIC, log-safe description of where the credential
+ * came from. The credential itself is passed separately, never folded into
+ * that object: #404's demotion has to describe the refused CONTENT, or a new
+ * sign-in written to the same path stays hidden behind the old token's 401.
+ */
+export type WorkBuddyGatewayAuthObserver = (
+  provenance: WorkBuddyCredentialProvenance,
+  credential: WorkBuddyCredential,
+) => void
+
+/**
  * Build the provenance of a credential for an error message.
  *
  * One line, no token, no refresh token, no uid in full: a `uid`/`uin` is a
@@ -5316,6 +5431,7 @@ export function isCredentialRejectedError(value: unknown): value is WorkBuddyCre
 async function readEnvelope(
   response: Response,
   provenance?: WorkBuddyCredentialProvenance,
+  onGatewayAuth?: (provenance: WorkBuddyCredentialProvenance) => void,
 ): Promise<Envelope> {
   const text = await response.text()
   let parsed: unknown
@@ -5323,7 +5439,23 @@ async function readEnvelope(
     parsed = JSON.parse(text)
   } catch {
     if (isGatewayAuthRejection(response.status, text)) {
-      throw new WorkBuddyCredentialRejectedError(response.status, provenance)
+      if (provenance !== undefined) onGatewayAuth?.(provenance)
+      // #366: a bare APISIX/openresty HTML 401 is NOT proof the credential was
+      // revoked — #305 measured the same page on a token that answered 200 on
+      // other routes, and the reporter measured an ANONYMOUS request getting
+      // the byte-identical page. Filing it as WorkBuddyCredentialRejectedError
+      // benched the account permanently on the JSON routes (credits/check-in)
+      // while the chat probe filed the very same page as a transient
+      // `gateway_auth` failure. Carry the raw body through WorkBuddyUpstreamError
+      // so `outcomeOfFailure` classifies it identically on EVERY route. A real
+      // revocation is a business JSON `12153` on the REFRESH hop — never HTML.
+      throw new WorkBuddyUpstreamError(
+        response.status,
+        text,
+        `workbuddy upstream gateway auth rejection (http ${response.status}): refused at the edge before the business API;`
+        + ' this page carries no account or parameter verdict and must not be read as a credential revocation.',
+        provenance,
+      )
     }
     throw new Error(`workbuddy upstream returned non-JSON (http ${response.status}): ${text.slice(0, 160)}`)
   }
@@ -5624,7 +5756,7 @@ export type WorkBuddyCatalogSource = 'app' | 'cli' | 'legacy'
  * `gpt-5.4` / `glm-5.2`, the app one carries `max-model` / `hy4free` /
  * `hy4std` (measured on a real account 2026-11-06).
  *
- * So when one read fails — a rate limit (`soft_rate` / `quota_exceeded`), a
+ * So when one read fails — a rate limit (`soft_rate`), a
  * transport error — the fallback to the OTHER document is a downgrade, not a
  * convenience: every row the refused document published is missing from the
  * answer. The fallback used to be reported only in the log, and the roster it
@@ -5905,6 +6037,8 @@ export class WorkBuddyUpstreamClient {
    * 这回事。返回值必须已由 `resolveCnGateway` 的允许清单校验过，这个类不重新校验。
    */
   private readonly cnBaseOf: () => string
+  /** Edge-auth failure observer; the host uses it to demote one file (#404). */
+  private readonly onGatewayAuth: WorkBuddyGatewayAuthObserver | undefined
 
   constructor(
     private readonly onFallback?: (message: string) => void,
@@ -5927,8 +6061,11 @@ export class WorkBuddyUpstreamClient {
        * 同一条规则。返回空串表示用内置网关。
        */
       cnBase?: () => string
+      /** Observe an edge-auth 401 for one credential file (#404). */
+      onGatewayAuth?: WorkBuddyGatewayAuthObserver
     } = {},
   ) {
+    this.onGatewayAuth = options.onGatewayAuth
     this.cnBaseOf = options.cnBase === undefined ? () => '' : options.cnBase
     this.baseIdentity = resolveWireIdentity(identity)
     this.deviceProfiles = options.deviceProfiles
@@ -5941,6 +6078,15 @@ export class WorkBuddyUpstreamClient {
         ...options.deviceTokenTtlMs === undefined ? {} : { ttlMs: options.deviceTokenTtlMs },
         warn: message => this.onFallback?.(message),
       })
+  }
+
+  /** Read one envelope and report edge-auth failures without calling them revocations. */
+  private async readEnvelopeFor(response: Response, credential: WorkBuddyCredential): Promise<Envelope> {
+    return readEnvelope(
+      response,
+      provenanceOf(credential),
+      provenance => this.onGatewayAuth?.(provenance, credential),
+    )
   }
 
   /**
@@ -6074,6 +6220,12 @@ export class WorkBuddyUpstreamClient {
           `失败体片段：${text.slice(0, 200)}`,
       )
     }
+    if (kind === 'gateway_auth') {
+      // JSON routes report this through readEnvelopeFor; the chat route used to
+      // return the same provenance without notifying the host, so #404's
+      // demote-and-fallback never ran for the most common failure path (#429).
+      this.onGatewayAuth?.(provenanceOf(credential), credential)
+    }
     return {
       ok: false,
       status: response.status,
@@ -6152,6 +6304,9 @@ export class WorkBuddyUpstreamClient {
     const retryAfter = response.headers.get('retry-after')
     if (response.ok) return { ok: true, status: response.status, retryAfter, response }
     const body = (await response.text()).slice(0, ERROR_BODY_LIMIT)
+    if (classifyUpstreamError(response.status, body) === 'gateway_auth') {
+      this.onGatewayAuth?.(provenanceOf(credential), credential)
+    }
     return { ok: false, status: response.status, retryAfter, body }
   }
 
@@ -6162,7 +6317,7 @@ export class WorkBuddyUpstreamClient {
       headers: refreshHeaders(credential),
       signal: AbortSignal.timeout(JSON_TIMEOUT_MS),
     })
-    const envelope = await readEnvelope(response, provenanceOf(credential))
+    const envelope = await this.readEnvelopeFor(response, credential)
     if (!response.ok || envelope.code !== 0) throw envelopeError(response.status, envelope, provenanceOf(credential))
     const data = typeof envelope.data === 'object' && envelope.data !== null
       ? envelope.data as Record<string, unknown>
@@ -6172,6 +6327,7 @@ export class WorkBuddyUpstreamClient {
     const outcome: WorkBuddyRefreshOutcome = { accessToken }
     if (typeof data['refreshToken'] === 'string' && data['refreshToken'] !== '') outcome.refreshToken = data['refreshToken']
     if (typeof data['expiresIn'] === 'number' && data['expiresIn'] > 0) outcome.expiresInSec = data['expiresIn']
+    if (typeof data['refreshExpiresIn'] === 'number' && data['refreshExpiresIn'] > 0) outcome.refreshExpiresInSec = data['refreshExpiresIn']
     if (typeof data['domain'] === 'string' && data['domain'] !== '') outcome.domain = data['domain']
     return outcome
   }
@@ -6252,7 +6408,7 @@ export class WorkBuddyUpstreamClient {
           },
           signal: timeout,
         })
-        const envelope = await readEnvelope(response, provenanceOf(credential))
+        const envelope = await this.readEnvelopeFor(response, credential)
         if (!response.ok || envelope.code !== 0) throw envelopeError(response.status, envelope, provenanceOf(credential))
         const data = typeof envelope.data === 'object' && envelope.data !== null
           ? envelope.data as Record<string, unknown>
@@ -6319,7 +6475,7 @@ export class WorkBuddyUpstreamClient {
         },
         signal: timeout,
       })
-      const envelope = await readEnvelope(response, provenanceOf(credential))
+      const envelope = await this.readEnvelopeFor(response, credential)
       if (!response.ok || envelope.code !== 0) throw envelopeError(response.status, envelope, provenanceOf(credential))
       const data = typeof envelope.data === 'object' && envelope.data !== null
         ? envelope.data as Record<string, unknown>
@@ -6380,7 +6536,7 @@ export class WorkBuddyUpstreamClient {
         body: JSON.stringify({ models: batch }),
         signal: signal ?? AbortSignal.timeout(MODEL_BUSY_TIMEOUT_MS),
       })
-      const envelope = await readEnvelope(response, provenanceOf(credential))
+      const envelope = await this.readEnvelopeFor(response, credential)
       if (!response.ok || envelope.code !== 0) throw envelopeError(response.status, envelope, provenanceOf(credential))
       for (const [id, level] of parseBusyLevels(envelope.data)) levels.set(id, level)
     }
@@ -6440,7 +6596,7 @@ export class WorkBuddyUpstreamClient {
         },
         signal: signal ?? AbortSignal.timeout(JSON_TIMEOUT_MS),
       })
-      const envelope = await readEnvelope(response, provenanceOf(credential))
+      const envelope = await this.readEnvelopeFor(response, credential)
       if (!response.ok || envelope.code !== 0) throw envelopeError(response.status, envelope, provenanceOf(credential))
       const data = typeof envelope.data === 'object' && envelope.data !== null
         ? envelope.data as Record<string, unknown>
@@ -6558,7 +6714,8 @@ export class WorkBuddyUpstreamClient {
    *
    * 端点与请求体照抄官方 CLI 的 `VideoService.submitTask`：`POST /v2/videos/generations`，
    * 请求体由 `buildVideoBody` 拼（prompt / model / seconds / negative_prompt /
-   * watermark:true / 图生视频时的 image_url / extra_parameters）。响应取
+   * watermark:true / 首尾帧模式的 image_url、last_image_url / 参考模式的
+   * reference_images、reference_videos、reference_audios / extra_parameters）。响应取
    * `data.id` 作为 task id 返回，真正的视频要再轮询 `/v2/videos/tasks` 才拿得到。
    *
    * 这是一次**花钱**的请求（与生图一样），所以失败分类交给 {@link describeVideoFailure}：
@@ -6574,13 +6731,18 @@ export class WorkBuddyUpstreamClient {
       readonly negativePrompt?: string | undefined
       readonly image?: string | undefined
       readonly lastImage?: string | undefined
+      readonly referenceImages?: readonly string[] | undefined
+      readonly referenceVideos?: readonly string[] | undefined
+      readonly referenceAudios?: readonly string[] | undefined
       readonly resolution?: string | undefined
       readonly aspectRatio?: string | undefined
       readonly enableAudio?: boolean | undefined
     },
     signal?: AbortSignal,
   ): Promise<WorkBuddyVideoSubmission> {
+    // 与桌面端内置 CLI 同一判据：任何视觉输入（首尾帧、参考图、参考视频）都算图生视频。
     const isImageToVideo = request.image !== undefined || request.lastImage !== undefined
+      || (request.referenceImages?.length ?? 0) > 0 || (request.referenceVideos?.length ?? 0) > 0
     const body = buildVideoBody(
       {
         model: request.model,
@@ -6589,6 +6751,9 @@ export class WorkBuddyUpstreamClient {
         negativePrompt: request.negativePrompt,
         image: request.image,
         lastImage: request.lastImage,
+        referenceImages: request.referenceImages,
+        referenceVideos: request.referenceVideos,
+        referenceAudios: request.referenceAudios,
         resolution: request.resolution,
         aspectRatio: request.aspectRatio,
         enableAudio: request.enableAudio,
@@ -6637,9 +6802,10 @@ export class WorkBuddyUpstreamClient {
     const combined = signal === undefined
       ? ownSignal
       : AbortSignal.any([signal, AbortSignal.timeout(VIDEO_TIMEOUT_MS)])
+    let transientFailures = 0
     for (;;) {
       if (combined.aborted) {
-        throw new WorkBuddyVideoError('workbuddy video: 轮询被取消或超时。', 'POLL_TIMEOUT')
+        throw new WorkBuddyVideoError(`workbuddy video: 轮询被取消或超时（task ${taskId}）。`, 'POLL_TIMEOUT')
       }
       if (Date.now() - startedAt > VIDEO_POLL_TIMEOUT_MS) {
         throw new WorkBuddyVideoError(
@@ -6661,15 +6827,41 @@ export class WorkBuddyUpstreamClient {
           payload = JSON.parse(text) as unknown
         } catch {
           throw new WorkBuddyVideoError(
-            `workbuddy video: 轮询响应不是 JSON（HTTP ${response.status}）: ${text.slice(0, 200)}`,
+            `workbuddy video: 轮询响应不是 JSON（task ${taskId}, HTTP ${response.status}）: ${text.slice(0, 200)}`,
             'UPSTREAM',
           )
         }
       } catch (error: unknown) {
-        // 轮询中的瞬时错误也算"已经花钱"的真实失败（任务已经提交）。
-        if (error instanceof WorkBuddyVideoError) throw error
+        // 调用方取消优先于任何传输错误：不能把用户的 abort 包装成 UPSTREAM
+        // 让工具层误判成账号故障进冷却（issue #369）。
+        if (combined.aborted) {
+          throw new WorkBuddyVideoError(`workbuddy video: 轮询被取消或超时（task ${taskId}）。`, 'POLL_TIMEOUT')
+        }
+        // 轮询中的瞬时错误也算"已经花钱"的真实失败（任务已经提交）——但一次
+        // 网络抖动就丢单、且错误不带 task id 是无法接受的（issue #369）。明确的
+        // 业务拒绝（AUTH / RATE_LIMIT / NO_ROUTE / TASK_FAILED / POLL_TIMEOUT 等）
+        // 不重试；只有传输错误与 5xx / 残缺响应（UPSTREAM）在预算内有限退避重试。
+        const transient = error instanceof WorkBuddyVideoError
+          ? error.code === 'UPSTREAM'
+          : true
+        const backoff = VIDEO_POLL_TRANSIENT_BACKOFF_MS[transientFailures]
+        if (transient && !combined.aborted && backoff !== undefined
+          && Date.now() - startedAt + backoff <= VIDEO_POLL_TIMEOUT_MS) {
+          transientFailures += 1
+          await sleepForPoll(backoff, combined, taskId)
+          continue
+        }
+        if (error instanceof WorkBuddyVideoError) {
+          // 业务拒绝（AUTH/RATE_LIMIT/NO_ROUTE/TASK_FAILED…）不带 task id 时补上，
+          // 让调用方任何失败都能凭 id 查任务（issue #369）。
+          if (error.code === 'UPSTREAM' || error.message.includes(`task ${taskId}`)) throw error
+          throw new WorkBuddyVideoError(
+            `workbuddy video: 轮询失败（task ${taskId}）：${error.message}。任务已提交，可能已扣费。`,
+            error.code,
+          )
+        }
         throw new WorkBuddyVideoError(
-          `workbuddy video: 轮询请求失败：${error instanceof Error ? error.message : String(error)}`,
+          `workbuddy video: 轮询请求失败（task ${taskId}）：${error instanceof Error ? error.message : String(error)}。任务已提交，可能已扣费，请凭 task id 查询。`,
           'UPSTREAM',
         )
       }
@@ -6677,7 +6869,7 @@ export class WorkBuddyUpstreamClient {
       if (result.status === 'completed') {
         if (result.videos.length === 0) {
           throw new WorkBuddyVideoError(
-            'workbuddy video: 任务完成但没有返回任何视频 URL。',
+            `workbuddy video: 任务完成但没有返回任何视频 URL（task ${taskId}）。`,
             'EMPTY_RESULT',
           )
         }
@@ -6698,11 +6890,7 @@ export class WorkBuddyUpstreamClient {
           'TASK_FAILED',
         )
       }
-      await new Promise<void>((resolve, reject) => {
-        const timer = setTimeout(resolve, VIDEO_POLL_INTERVAL_MS)
-        const onAbort = (): void => { clearTimeout(timer); reject(new WorkBuddyVideoError('workbuddy video: 轮询被取消。', 'POLL_TIMEOUT')) }
-        combined.addEventListener('abort', onAbort, { once: true })
-      })
+      await sleepForPoll(VIDEO_POLL_INTERVAL_MS, combined, taskId)
     }
   }
 
@@ -6749,7 +6937,7 @@ export class WorkBuddyUpstreamClient {
       body: '{}',
       signal: AbortSignal.timeout(JSON_TIMEOUT_MS),
     })
-    const envelope = await readEnvelope(response, provenanceOf(credential))
+    const envelope = await this.readEnvelopeFor(response, credential)
     if (!response.ok || envelope.code !== 0) throw envelopeError(response.status, envelope, provenanceOf(credential))
     const data = typeof envelope.data === 'object' && envelope.data !== null
       ? envelope.data as Record<string, unknown>
@@ -6818,7 +7006,7 @@ export class WorkBuddyUpstreamClient {
       body: '{}',
       signal: AbortSignal.timeout(JSON_TIMEOUT_MS),
     })
-    const envelope = await readEnvelope(response, provenanceOf(credential))
+    const envelope = await this.readEnvelopeFor(response, credential)
     if (!response.ok || envelope.code !== 0) throw envelopeError(response.status, envelope, provenanceOf(credential))
     const data = typeof envelope.data === 'object' && envelope.data !== null
       ? envelope.data as Record<string, unknown>
@@ -6869,7 +7057,7 @@ export class WorkBuddyUpstreamClient {
       body: '{}',
       signal: AbortSignal.timeout(JSON_TIMEOUT_MS),
     })
-    const envelope = await readEnvelope(response, provenanceOf(credential))
+    const envelope = await this.readEnvelopeFor(response, credential)
     if (!response.ok || envelope.code !== 0) throw envelopeError(response.status, envelope, provenanceOf(credential))
   }
 
@@ -6881,7 +7069,7 @@ export class WorkBuddyUpstreamClient {
       body: '{}',
       signal: AbortSignal.timeout(JSON_TIMEOUT_MS),
     })
-    const envelope = await readEnvelope(response, provenanceOf(credential))
+    const envelope = await this.readEnvelopeFor(response, credential)
     if (!response.ok || envelope.code !== 0) throw envelopeError(response.status, envelope, provenanceOf(credential))
     const data = typeof envelope.data === 'object' && envelope.data !== null
       ? envelope.data as Record<string, unknown>
@@ -7016,7 +7204,7 @@ export class WorkBuddyUpstreamClient {
       body: JSON.stringify({ tier, client_token: randomUUID() }),
       signal: AbortSignal.timeout(JSON_TIMEOUT_MS),
     })
-    const envelope = await readEnvelope(response, provenanceOf(credential))
+    const envelope = await this.readEnvelopeFor(response, credential)
     if (!response.ok || envelope.code !== 0) throw envelopeError(response.status, envelope, provenanceOf(credential))
     const data = typeof envelope.data === 'object' && envelope.data !== null
       ? envelope.data as Record<string, unknown>
@@ -7064,7 +7252,7 @@ export class WorkBuddyUpstreamClient {
       body: JSON.stringify({}),
       signal: AbortSignal.timeout(JSON_TIMEOUT_MS),
     })
-    const envelope = await readEnvelope(response, provenanceOf(credential))
+    const envelope = await this.readEnvelopeFor(response, credential)
     if (!response.ok || envelope.code !== 0) throw envelopeError(response.status, envelope, provenanceOf(credential))
     const wrapper = typeof envelope.data === 'object' && envelope.data !== null
       ? envelope.data as Record<string, unknown>
@@ -7154,7 +7342,7 @@ export class WorkBuddyUpstreamClient {
       }),
       signal: AbortSignal.timeout(JSON_TIMEOUT_MS),
     })
-    const envelope = await readEnvelope(response, provenanceOf(credential))
+    const envelope = await this.readEnvelopeFor(response, credential)
     if (!response.ok || envelope.code !== 0) throw envelopeError(response.status, envelope, provenanceOf(credential))
     const responseWrapper = typeof envelope.data === 'object' && envelope.data !== null
       ? envelope.data as Record<string, unknown>
@@ -7187,6 +7375,37 @@ export class WorkBuddyUpstreamClient {
     for (const raw of rawAccounts) {
       if (typeof raw !== 'object' || raw === null) continue
       const account = raw as Record<string, unknown>
+      // ONLY credit-unit packages are model credits (issue #427), and the
+      // upstream spells that unit two ways: `credits` (CN plans) and the
+      // singular `credit` (international Bonus Pack). Treating only the
+      // plural as credits dropped every international Bonus Pack in 5.40.2
+      // and left only the exhausted Free Plan row, so the card showed 0
+      // (issue #441).
+      //
+      // The same billing response also carries a monthly "cloud service
+      // resource point" package (`CapacityUnit: "point"`, historically
+      // 15,000 on the CN trial account) whose points deduct DATABASE / CALL /
+      // STORAGE usage on a SEPARATE ledger. Summing it into `credits.total`
+      // inflated the card, the pool snapshot, the ranking and the
+      // `creditFloor` safety line by 15,000 at once — an exhausted account
+      // still looked funded and was never switched away from.
+      //
+      // Filter before any aggregation so `total`, `size`, `expiringSoon`,
+      // `nearestExpiryMs` and the package list all describe the SAME
+      // credits-only row set. `CapacityUnit` is the primary discriminator
+      // (case-insensitive); `SubProductCode` containing `resource_points`
+      // is the fallback for an upstream that omits the unit. A row
+      // with NEITHER signal is kept — older regions never sent the field,
+      // and reporting a silent zero there would be worse than the old
+      // behaviour (issue #427's explicit compatibility rule).
+      const unitRaw = account['CapacityUnit']
+      const hasUnit = typeof unitRaw === 'string' && unitRaw.trim() !== ''
+      const unit = hasUnit ? (unitRaw as string).trim().toLowerCase() : ''
+      const isCreditsUnit = unit === 'credits' || unit === 'credit'
+      const subProductRaw = account['SubProductCode']
+      const isResourcePointsSubProduct = typeof subProductRaw === 'string'
+        && subProductRaw.trim().toLowerCase().includes('resource_points')
+      if (hasUnit ? !isCreditsUnit : isResourcePointsSubProduct) continue
       const numberField = (key: string): number => (typeof account[key] === 'number' ? account[key] as number : 0)
       // Every capacity is ALSO sent as a `*Precise` string carrying the fraction
       // the integer field drops ("96.61000218" beside 96). The official client

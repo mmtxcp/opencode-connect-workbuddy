@@ -26,11 +26,13 @@ import { preferredAccountName, workbuddyAccountId } from './auth.ts'
 import type { WorkBuddyCatalog } from './catalog.ts'
 import type { WorkBuddyRefusalReport } from './off-thinking.ts'
 import { usageOfChunk } from './body-report.ts'
-import type { WorkBuddyUsageCounts } from './body-report.ts'
+import { recordWorkBuddyCredit, WORKBUDDY_CREDIT_HEADER } from './turn-credit-capture.ts'
+import type { WorkBuddyStreamSummary, WorkBuddyUsageCounts } from './body-report.ts'
 import { hostIsLoopback, originIsLoopback } from './loopback.ts'
 import { DsmlStreamBuffer } from './dsml-recovery.ts'
 import type { BufferOutcome, RecoveredToolCall, RecoveryGate } from './dsml-recovery.ts'
 import { parseQueueAnswer, queueNoticeText } from './queue.ts'
+import { parseUpstreamResetAt } from './probe.ts'
 import {
   declaredTools,
   prepareChatBody,
@@ -110,9 +112,11 @@ export type WorkBuddyFailoverAccount = (
  *
  * Returns a short Chinese clause naming the reason (e.g. "池中其余账号都在冷却"),
  * or undefined when the host has nothing to add — in which case the reply says
- * only that no other account was available.
+ * only that no other account was available. A structured reply may also mark the
+ * shortfall as transient, so a final hard-credit failure from one account does
+ * not mask the fact that the rest of the pool is only cooling down.
  */
-export type WorkBuddyFailoverShortfall = () => Promise<string | undefined>
+export type WorkBuddyFailoverShortfall = () => Promise<string | { message: string, transient: boolean } | undefined>
 
 /** Constructor dependencies. */
 export interface WorkBuddyShimOptions {
@@ -257,13 +261,16 @@ export interface WorkBuddyShimOptions {
    *
    * It exists so the plugin can record what was actually sent without the shim
    * having to know where that record goes: the region belongs to whoever wires
-   * this up, and the report is a plugin concern. The body handed over is the
-   * post-`prepareChatBody` one, because THAT is what the upstream counts.
+   * this up, and the report is a plugin concern. The first argument is the body
+   * of the FIRST upstream attempt (post-prepare, including any learned
+   * perturbation), because THAT is what the upstream counts. The second is the
+   * original host body; comparing its reasoning summary with the first answers
+   * whether this plugin dropped reasoning during preparation (#392).
    *
    * Fired without awaiting: a request must never wait on a diagnostic. The
-   * callee must treat the string as read-only.
+   * callee must treat both strings as read-only.
    */
-  onRequestBody?: (bodyJson: string) => void
+  onRequestBody?: (bodyJson: string, sourceBodyJson?: string) => void
   /**
    * Called with the token counts the UPSTREAM reported for the request whose
    * body was just handed to {@link onRequestBody} (issue #59).
@@ -282,6 +289,13 @@ export interface WorkBuddyShimOptions {
    * Fired without awaiting, and never allowed to fail the request.
    */
   onUpstreamUsage?: (usage: WorkBuddyUsageCounts) => void
+  /**
+   * Called once when a response stream finishes, with counts of reasoning fields
+   * observed in the upstream SSE frames (#392). Zero frames means the upstream
+   * sent no non-empty reasoning; positive frames with missing persisted reasoning
+   * points at pi-ai/host stream parsing. Counts only — never reasoning text.
+   */
+  onStreamSummary?: (summary: WorkBuddyStreamSummary) => void
   /**
    * Called with the model id of every chat request that reaches this shim
    * (issue #330).
@@ -344,6 +358,10 @@ const KIND_STATUS: Readonly<Record<UpstreamErrorKind, number>> = {
   // moving), and for `6021`/`6022` the sentence says what to do instead.
   model_queue: 429,
   not_found: 502,
+  // #379: a retired model id (11102) is a model fact, not a billed request the
+  // host can retry on another account. Surface it as 502 so the host sees an
+  // unavailable model rather than a malformed request.
+  model_not_found: 502,
   server: 502,
   // 401, because that IS what the gateway answered (issue #316). Kept separate
   // from `session_dead`, which also surfaces as 401: the status is a fact about
@@ -363,20 +381,16 @@ const KIND_STATUS: Readonly<Record<UpstreamErrorKind, number>> = {
  * `TIMEOUT`, `TRANSPORT` and `EMPTY_RESPONSE` are in its retry set, so the
  * spelling decides which of two very different things happens next.
  *
- * `soft_rate` is the one kind that spelling got wrong. The upstream's 429 says
- * "usage exceeds the frequency limit, and it resets at 13:37" — hours away, not
- * two seconds. Sent as `soft_rate` it reads as an ordinary rate limit, enters
- * the in-place retry set, and spends the whole retry budget on an endpoint that
- * cannot recover within it; by the time cross-provider failover is offered, the
- * turn has already failed. The upstream's own words are Chinese, so the
- * phrase-based classifier cannot see the distinction either — the label is the
- * only channel left to carry it.
- *
- * `quota_exceeded` is the minimal honest translation: it is the WORDS the host
- * recognises, and it matches what the upstream is actually saying. The HTTP
- * status stays 429 (that is what the upstream returned — relabelling it 402
- * would misreport the upstream), and the upstream's own message is still passed
- * through verbatim for a human to read.
+ * `soft_rate` is NO LONGER translated to `quota_exceeded`. The host reads
+ * `quota_exceeded` as `QUOTA` and its chat client then replaces this plugin's
+ * message with the hard-coded 「当前请求的额度已用尽」 copy, discarding the
+ * upstream's reset time. Kept as `soft_rate`, the 429 classifies as `RATE_LIMIT`
+ * and the plugin's own wording reaches the reader. To still keep a long reset
+ * out of the host's in-place retry set, the 6004 response carries a `Retry-After`
+ * derived from the reset sentence in its body (a delay above the host's 10 s
+ * retry cap makes `dsh-llm-retry` skip the retry) and `x-should-retry: false`
+ * to stop pi-ai's own retry loop. The HTTP status stays 429, matching the
+ * upstream response.
  *
  * Every other kind already lands outside the retry set by its status alone
  * (`hard_credit` 402 → quota, `session_dead` 401 → auth, 502/400 → other), so
@@ -413,10 +427,10 @@ const KIND_STATUS: Readonly<Record<UpstreamErrorKind, number>> = {
  * exactly what a 14003 is: measured against the same credential and second,
  * five consecutive sends gave 200/200/200/200/429.
  *
- * `soft_rate` keeps the translation, and the contrast is the whole point: its
- * reset is hours away, so the retry budget cannot produce an answer and must
- * not be spent. One word, two opposite temporal claims — so the spelling
- * follows the clock, not the status code both share.
+ * The old `soft_rate` translation is gone for the same reason as `model_busy`:
+ * a spelling that changes the host's user-visible copy is not a harmless label.
+ * Its long reset is still respected, but through `Retry-After` rather than a
+ * misleading `QUOTA` classification (see `tests/shim.spec.ts`).
  *
  * `channel_reject` is not listed, and the reason is the same rule applied to a
  * third clock: the gate's verdict is DETERMINISTIC for a given prompt, so an
@@ -424,10 +438,11 @@ const KIND_STATUS: Readonly<Record<UpstreamErrorKind, number>> = {
  * cross-provider failover cannot help either (every account sends that same
  * prompt). Its 400 already places it outside the host's retry set, so `type`
  * alone, untranslated, is the honest spelling.
+ *
+ * No upstream kind is translated today. Both entries this map once held were
+ * removed because a translated code changed the host's user-visible copy.
  */
-const KIND_HOST_CODE: Partial<Readonly<Record<UpstreamErrorKind, string>>> = {
-  soft_rate: 'quota_exceeded',
-}
+const KIND_HOST_CODE: Partial<Readonly<Record<UpstreamErrorKind, string>>> = {}
 
 /**
  * The `code` to write for an upstream failure, given its classified kind.
@@ -438,6 +453,25 @@ const KIND_HOST_CODE: Partial<Readonly<Record<UpstreamErrorKind, string>>> = {
  */
 function hostErrorCode(kind: UpstreamErrorKind): string {
   return KIND_HOST_CODE[kind] ?? kind
+}
+
+/**
+ * Headers for a `soft_rate` 429 (business code 6004).
+ *
+ * `x-should-retry: false` stops pi-ai's own retry loop. `Retry-After` comes
+ * from the reset sentence the upstream puts in its 429 body (the gateway sends
+ * no header of its own); when that reset is beyond the host's retry delay cap
+ * (`dsh-llm-retry` normal policy: 10 s), the host skips its in-place retry
+ * instead of spending five requests on a wall that will not move. No time is
+ * invented: an unparsable message sends no Retry-After.
+ */
+function softRateErrorHeaders(message: string, nowMs = Date.now()): Readonly<Record<string, string>> {
+  const headers: Record<string, string> = { 'x-should-retry': 'false' }
+  const resetAtMs = parseUpstreamResetAt(message)
+  if (resetAtMs !== undefined && resetAtMs > nowMs) {
+    headers['retry-after'] = String(Math.max(1, Math.ceil((resetAtMs - nowMs) / 1000)))
+  }
+  return headers
 }
 
 function writeJson(
@@ -670,6 +704,8 @@ class RecoveryStream {
      * on the wire and be unreadable to every consumer at once.
      */
     private readonly onUsage?: (usage: WorkBuddyUsageCounts) => void,
+    private readonly onStreamSummary?: (summary: WorkBuddyStreamSummary) => void,
+    private readonly onCredit?: (credit: number) => void,
   ) {
     this.buffer = gate === undefined ? undefined : new DsmlStreamBuffer(gate)
     this.notice = notice
@@ -804,6 +840,7 @@ class RecoveryStream {
     }
     this.closeWindow()
     if (!this.sawDone && this.res.writable) this.emitFrame('data: [DONE]\n\n')
+    this.reportStreamSummary()
     if (this.res.writable) this.res.end()
   }
 
@@ -836,6 +873,11 @@ class RecoveryStream {
 
   /** Whether a usage measurement has already been reported for this stream. */
   private usageReported = false
+  private creditReported = false
+  /** Reasoning fields observed in upstream SSE frames (#392), counts only. */
+  private responseReasoningFrames = 0
+  private responseReasoningChars = 0
+  private streamSummaryReported = false
 
   /**
    * Read the upstream's token counts out of one parsed chunk and report them.
@@ -852,15 +894,34 @@ class RecoveryStream {
    *     difference.
    */
   private noteUsage(chunk: Record<string, unknown>): void {
-    if (this.usageReported || this.onUsage === undefined) return
+    if ((this.usageReported || this.onUsage === undefined) && (this.creditReported || this.onCredit === undefined)) return
     const usage = usageOfChunk(chunk)
     if (usage === undefined) return
+    if (!this.creditReported && this.onCredit !== undefined && usage.credit !== undefined) {
+      this.creditReported = true
+      this.onCredit(usage.credit)
+    }
+    if (this.usageReported || this.onUsage === undefined) return
     this.usageReported = true
     try {
       this.onUsage(usage)
     } catch (error: unknown) {
       // A diagnostic must never fail a chat request.
       this.logger?.warn('dsh-connect-workbuddy: usage report failed', error)
+    }
+  }
+
+  /** Report response-side reasoning counts once, without retaining any text. */
+  private reportStreamSummary(): void {
+    if (this.streamSummaryReported || this.onStreamSummary === undefined) return
+    this.streamSummaryReported = true
+    try {
+      this.onStreamSummary({
+        frames: this.responseReasoningFrames,
+        chars: this.responseReasoningChars,
+      })
+    } catch (error: unknown) {
+      this.logger?.warn('dsh-connect-workbuddy: stream summary report failed', error)
     }
   }
 
@@ -905,6 +966,20 @@ class RecoveryStream {
     if (delta === undefined) {
       this.send(frame, false)
       return
+    }
+
+    // #392: count reasoning fields arriving from the upstream before any
+    // recovery rewrite. This is the missing half of the body report: if these
+    // frames are present but the host persists no reasoning, the loss is after
+    // this shim (pi-ai/host parsing); if they are absent, the upstream sent none.
+    let reasoningChars = 0
+    for (const field of ['reasoning_content', 'reasoning', 'reasoning_text'] as const) {
+      const value = delta[field]
+      if (typeof value === 'string' && value !== '') reasoningChars += value.length
+    }
+    if (reasoningChars > 0) {
+      this.responseReasoningFrames += 1
+      this.responseReasoningChars += reasoningChars
     }
 
     // A native call means the upstream is already speaking the protocol: stop
@@ -1625,6 +1700,7 @@ export function createWorkBuddyShim(options: WorkBuddyShimOptions): WorkBuddyShi
   const onAccountFailure = options.onAccountFailure
   const onRequestBody = options.onRequestBody
   const onUpstreamUsage = options.onUpstreamUsage
+  const onStreamSummary = options.onStreamSummary
   const onRequestModel = options.onRequestModel
   const channelPerturbation = options.channelPerturbation ?? 'failure'
   /**
@@ -1690,6 +1766,31 @@ export function createWorkBuddyShim(options: WorkBuddyShimOptions): WorkBuddyShi
    * leave the plugin stuck sending a shape that no longer helps.
    */
   let channelNeedsPerturbation = false
+
+  /**
+   * Whether this process has PROVEN that the gateway needs the neutral head on
+   * the SYSTEM opening before it accepts a body (issue #374).
+   *
+   * Same discover-by-failing problem as `channelNeedsPerturbation`, one rung
+   * earlier: rung 1 (`forceSystemHead`) moves the refused `system` opening
+   * behind the neutral head, and when that is what makes the request succeed,
+   * the current code remembers NOTHING — so EVERY later request pays a refused
+   * round trip (~1.7s measured) before the same rescue. Learning this rung
+   * lets the next request start from the system-forced form.
+   *
+   * SYSTEM ONLY, NEVER THE ALL-ROLE HEAD. `forceNeutralHead` also plants the
+   * persona line in ASSISTANT history, which the model copies into its own
+   * answers and the host persists (issue #297/#311). That is why rung 4 stays
+   * unlearned: a "forced-head worked" flag that remembered the blind head
+   * would reintroduce exactly the pollution #297 removed. `forceSystemHead`
+   * touches only system/developer messages and is idempotent (a body that
+   * already starts with the head is left alone), so starting from it is safe.
+   *
+   * Same lifecycle as the perturbation flag: process-local (the gateway rule
+   * can be withdrawn), and self-correcting — a refused system-forced body
+   * clears the flag and falls back to the plain form.
+   */
+  let channelNeedsSystemHead = false
 
   /** Constant-time bearer check; absent or mismatched bearers are rejected. */
   function bearerOk(req: IncomingMessage): boolean {
@@ -1873,8 +1974,11 @@ export function createWorkBuddyShim(options: WorkBuddyShimOptions): WorkBuddyShi
     // account-scoped. Rotating would spend one real request per account to
     // learn nothing — the same waste `channel_reject` was excluded for — and it
     // would record a failure against a credential that was never at fault.
+    // `model_not_found` joins them for the same reason as `model_busy`: every
+    // account asks for the SAME retired model id and gets the same 11102, so
+    // rotating only spends one real request per account to learn nothing (#379).
     return kind !== 'client' && kind !== 'model_busy' && kind !== 'channel_reject'
-      && kind !== 'model_queue' && kind !== 'gateway_auth'
+      && kind !== 'model_queue' && kind !== 'gateway_auth' && kind !== 'model_not_found'
   }
 
   async function chatCompletions(req: IncomingMessage, res: ServerResponse): Promise<void> {
@@ -1938,17 +2042,6 @@ export function createWorkBuddyShim(options: WorkBuddyShimOptions): WorkBuddyShi
         logger?.warn('dsh-connect-workbuddy: request-model report failed', error)
       }
     }
-    // Record WHAT goes upstream (issue #59). Handed the prepared body on purpose:
-    // it is the one the upstream counts, and reading it must not change it.
-    if (onRequestBody !== undefined) {
-      try {
-        onRequestBody(prepared)
-      } catch (error: unknown) {
-        // A diagnostic must never fail a chat request.
-        logger?.warn('dsh-connect-workbuddy: body report failed', error)
-      }
-    }
-
     // Retry the SAME prepared body against the pool's other usable accounts,
     // in the plugin's order, until one serves it or none is left.
     //
@@ -1972,11 +2065,40 @@ export function createWorkBuddyShim(options: WorkBuddyShimOptions): WorkBuddyShi
      * spaces and changes no word the model reads, so starting from it is not a
      * behaviour change, only a saved round trip.
      */
+    // #374: once a request has PROVEN the gateway needs the system opening
+    // behind the neutral head (rung 1 of the ladder), start from that form so
+    // the next request skips the doomed plain first attempt. `forceSystemHead`
+    // touches only system/developer messages and is idempotent, so this never
+    // plants the persona line in assistant history (#297/#311). The ALL-role
+    // head is NOT learned here — that would reintroduce exactly the pollution
+    // #297 removed.
+    const systemHeaded = channelNeedsSystemHead ? forceSystemHead(prepared) ?? prepared : prepared
     const startPerturbed = channelPerturbation === 'always' || channelNeedsPerturbation
     const preferred = startPerturbed
-      ? perturbChannelFingerprints(prepared, channelPerturbation === 'always') ?? prepared
-      : prepared
+      ? perturbChannelFingerprints(systemHeaded, channelPerturbation === 'always') ?? systemHeaded
+      : systemHeaded
+    // Record the FIRST body that actually goes upstream (issue #59), together
+    // with the original host body for the reasoning-loss self-check (#392). This
+    // is deliberately after the learned perturbation is applied: a diagnostic
+    // that recorded `prepared` would not be the body the gateway counts.
+    if (onRequestBody !== undefined) {
+      try {
+        onRequestBody(preferred, raw)
+      } catch (error: unknown) {
+        // A diagnostic must never fail a chat request.
+        logger?.warn('dsh-connect-workbuddy: body report failed', error)
+      }
+    }
     let result = await client.chatStream(credential, preferred, controller.signal, sessionConversationId)
+    // A refused system-forced body means the rule changed under us: clear the
+    // learned rung and re-send the PLAIN form so the ladder can rediscover what
+    // works. Without this a withdrawn rule could leave the plugin stuck
+    // head-forcing every prompt forever. Mirrors the perturbation self-reset.
+    if (channelNeedsSystemHead && !result.ok && result.kind === 'channel_reject') {
+      channelNeedsSystemHead = false
+      logger?.warn('dsh-connect-workbuddy: a system-forced body was refused too; clearing the learned head preference and retrying from the plain form')
+      result = await client.chatStream(credential, prepared, controller.signal, sessionConversationId)
+    }
     // A refused PERTURBED body means the rule changed under us: fall back to the
     // plain ladder and let it rediscover what works. Without this the plugin
     // could keep sending a shape that no longer helps, forever. `always` is the
@@ -2068,6 +2190,12 @@ export function createWorkBuddyShim(options: WorkBuddyShimOptions): WorkBuddyShi
         // rescued. Only a repeated channel_reject means this transform failed
         // against the gate and should not be retried on the final answer.
         retriedWithSystemHead = !current.ok && current.kind === 'channel_reject'
+        // #374: THE SYSTEM HEAD IS WHAT WORKED, so remember it — the next
+        // request starts from `forceSystemHead(prepared)` and skips this doomed
+        // plain first attempt. Only on SUCCESS, and only the system-only head:
+        // learning the all-role head would plant the persona line in assistant
+        // history (#297/#311). Idempotent, so the next request cannot double-add.
+        if (current.ok) channelNeedsSystemHead = true
       }
       if (!current.ok && current.kind === 'channel_reject' && !controller.signal.aborted) {
         const rescued = perturbChannelFingerprints(forced ?? prepared)
@@ -2297,8 +2425,17 @@ export function createWorkBuddyShim(options: WorkBuddyShimOptions): WorkBuddyShi
       // a worse one.
       const poolSearched =
         failoverShortfall !== undefined && failoverAccount !== undefined && isFailoverWorthy(result.kind)
-      const shortfall = poolSearched ? await failoverShortfall().catch(() => undefined) : undefined
-      const why = shortfall === undefined ? '' : `：${shortfall}`
+      const rawShortfall = poolSearched ? await failoverShortfall().catch(() => undefined) : undefined
+      const shortfall = typeof rawShortfall === 'string'
+        ? { message: rawShortfall, transient: false }
+        : rawShortfall
+      const why = shortfall === undefined ? '' : `：${shortfall.message}`
+      const transientPoolFailure = shortfall?.transient === true && result.kind === 'hard_credit'
+      const responseKind = transientPoolFailure ? 'server' : result.kind
+      const responseStatus = transientPoolFailure ? 502 : KIND_STATUS[result.kind]
+      const failureHeadline = transientPoolFailure
+        ? `池内账号暂时不可用，请稍后重试（最后尝试账号返回 ${hostErrorCode(result.kind) ?? result.kind}）`
+        : failoverReasonText(result)
       // Emit what the reply is about to say BEFORE the branches, so the model
       // card can show "this model was refused on `off`" even when the caller
       // (compaction, for one) swallows the reply text (issue #83).
@@ -2628,10 +2765,11 @@ export function createWorkBuddyShim(options: WorkBuddyShimOptions): WorkBuddyShi
         : ''
       writeOpenAIError(
         res,
-        KIND_STATUS[result.kind],
-        result.kind,
-        `workbuddy 上游失败：${failoverReasonText(result)}（http ${result.status}）${note}${why}${stamp}。${body}${provenance}`,
-        hostErrorCode(result.kind),
+        responseStatus,
+        responseKind,
+        `workbuddy 上游失败：${failureHeadline}（http ${result.status}）${note}${why}${stamp}。${body}${provenance}`,
+        hostErrorCode(responseKind),
+        result.kind === 'soft_rate' ? softRateErrorHeaders(result.message) : undefined,
       )
       return
     }
@@ -2672,7 +2810,11 @@ export function createWorkBuddyShim(options: WorkBuddyShimOptions): WorkBuddyShi
     const notice = switchedFrom === undefined || switchedBecause === undefined
       ? undefined
       : failoverNoticeText(switchedFrom, switchedBecause)
-    const writer = new RecoveryStream(res, gate, logger, notice, onUpstreamUsage)
+    // This header is consumed locally. client.chatStream builds its own
+    // upstream headers and never forwards the loopback request headers.
+    const creditRequest = req.headers[WORKBUDDY_CREDIT_HEADER]
+    const onCredit = creditRequest === undefined ? undefined : (credit: number) => recordWorkBuddyCredit(creditRequest, credit)
+    const writer = new RecoveryStream(res, gate, logger, notice, onUpstreamUsage, onStreamSummary, onCredit)
     await writer.consume(result.response.body)
 
     // The one outcome that can only be recognised AFTER the stream: the turn
@@ -2691,7 +2833,7 @@ export function createWorkBuddyShim(options: WorkBuddyShimOptions): WorkBuddyShi
           // and then the retry would be the two-answers-spliced-together failure
           // the failover loop refuses to risk.
           writer.discard()
-          const retried = new RecoveryStream(res, gate, logger)
+          const retried = new RecoveryStream(res, gate, logger, undefined, undefined, onStreamSummary, onCredit)
           await retried.consume(attempt.response.body)
           retried.finish()
           reportFailures()

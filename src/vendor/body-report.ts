@@ -121,6 +121,24 @@ export interface WorkBuddyBodyMessageReport {
   blocks: WorkBuddyBodyBlockReport[]
 }
 
+/** Distinct reasoning blocks in one body, counted without retaining any text. */
+export interface WorkBuddyBodyReasoningSummary {
+  /** Number of distinct non-empty reasoning blocks across all messages. */
+  blocks: number
+  /** Total reasoning characters (code points) across those distinct blocks. */
+  chars: number
+  /** Number of messages carrying at least one non-empty reasoning block. */
+  messages: number
+}
+
+/** Reasoning fields observed in the upstream SSE response, never their text. */
+export interface WorkBuddyStreamSummary {
+  /** Number of SSE frames carrying at least one non-empty reasoning field. */
+  frames: number
+  /** Total code points across those reasoning fields. */
+  chars: number
+}
+
 /** What one request body was made of. Counts only — never content. */
 export interface WorkBuddyBodyReport {
   /** ISO timestamp, so two captures can be lined up in time. */
@@ -131,6 +149,22 @@ export interface WorkBuddyBodyReport {
   /** Total bytes of the serialized body, as sent. */
   bodyBytes: number
   messageCount: number
+  /** Distinct non-empty reasoning blocks in the body sent upstream. */
+  reasoning: WorkBuddyBodyReasoningSummary
+  /**
+   * The same summary for the body BEFORE the plugin's request rewrites (#392).
+   * Present only when the caller supplied the original host body. Comparing it
+   * with {@link reasoning} answers whether this plugin dropped reasoning while
+   * preparing the request; it cannot answer whether pi-ai omitted it earlier.
+   */
+  reasoningBeforePrepare?: WorkBuddyBodyReasoningSummary
+  /**
+   * Reasoning observed in the upstream SSE response (#392). Present only when
+   * the stream summary was captured. Zero frames means the upstream sent no
+   * non-empty reasoning field; positive frames with missing persisted reasoning
+   * points at pi-ai/host stream parsing instead.
+   */
+  reasoningResponse?: WorkBuddyStreamSummary
   /**
    * What the UPSTREAM counted for this request, when it said.
    *
@@ -277,15 +311,36 @@ function describeMessage(message: Record<string, unknown>): WorkBuddyBodyMessage
   // carries `reasoning` and one that talked to a `reasoning_content` gateway
   // carries `reasoning_content`. All three spellings are counted into a single
   // `reasoning` bucket on purpose — the number that matters for #59 is the size
-  // of that bucket on each side, not which spelling produced it.
+  // of that bucket on each side, not which spelling produced it. Issue #390
+  // mirrors the same text onto a second alias; count that semantic block once so
+  // the before/after summary does not invent a reasoning increase. `bodyBytes`
+  // still records the real serialized size, including the duplicate field.
+  const seenReasoning = new Set<string>()
   for (const field of ['reasoning_content', 'reasoning', 'reasoning_text']) {
     const value = message[field]
-    if (typeof value === 'string' && value !== '') blocks.push(block('reasoning', value))
+    if (typeof value !== 'string' || value === '' || seenReasoning.has(value)) continue
+    seenReasoning.add(value)
+    blocks.push(block('reasoning', value))
   }
 
   const chars = blocks.reduce((sum, entry) => sum + entry.chars, 0)
   const cjkChars = blocks.reduce((sum, entry) => sum + entry.cjkChars, 0)
   return { role, chars, cjkChars, blocks }
+}
+
+/** Count distinct non-empty reasoning blocks in an already-described body. */
+function reasoningSummary(messages: readonly WorkBuddyBodyMessageReport[]): WorkBuddyBodyReasoningSummary {
+  let blocks = 0
+  let chars = 0
+  let messagesWithReasoning = 0
+  for (const message of messages) {
+    const reasoning = message.blocks.filter(entry => entry.type === 'reasoning')
+    if (reasoning.length === 0) continue
+    messagesWithReasoning += 1
+    blocks += reasoning.length
+    chars += reasoning.reduce((sum, entry) => sum + entry.chars, 0)
+  }
+  return { blocks, chars, messages: messagesWithReasoning }
 }
 
 /**
@@ -323,6 +378,7 @@ export function describeBody(bodyJson: string, region: WorkBuddyRegion, nowMs: n
     ...typeof parsed['model'] === 'string' ? { model: parsed['model'] } : {},
     bodyBytes: Buffer.byteLength(bodyJson, 'utf8'),
     messageCount: messages.length,
+    reasoning: reasoningSummary(messages),
     chars,
     cjkChars,
     tools,
@@ -352,6 +408,12 @@ export interface WorkBuddyUsageCounts {
    */
   credit?: number
 }
+
+/** Attach upstream usage and/or response-stream counts to one report line. */
+export type WorkBuddyBodyReportHandle = (
+  usage?: WorkBuddyUsageCounts,
+  stream?: WorkBuddyStreamSummary,
+) => void
 
 /** A finite, non-negative token count, or undefined for anything else. */
 function tokenCount(value: unknown): number | undefined {
@@ -520,13 +582,19 @@ export async function recordBodyReport(
     env?: NodeJS.ProcessEnv
     nowMs?: number
     onError?: (error: unknown) => void
+    /** Original host body, before this plugin's request rewrites (#392). */
+    sourceBodyJson?: string
   } = {},
-): Promise<((usage: WorkBuddyUsageCounts | undefined) => void)> {
+): Promise<WorkBuddyBodyReportHandle> {
   const directory = bodyReportDirectory(options.env)
   if (directory === undefined) return () => {}
   try {
     const report = describeBody(bodyJson, region, options.nowMs ?? Date.now())
     if (report === undefined) return () => {}
+    if (options.sourceBodyJson !== undefined) {
+      const before = describeBody(options.sourceBodyJson, region, options.nowMs ?? Date.now())
+      if (before !== undefined) report.reasoningBeforePrepare = before.reasoning
+    }
     await appendBodyReport(directory, report)
     return attachUsage(directory, report, options.onError)
   } catch (error: unknown) {
@@ -566,21 +634,19 @@ function attachUsage(
   directory: string,
   report: WorkBuddyBodyReport,
   onError?: (error: unknown) => void,
-): (usage: WorkBuddyUsageCounts | undefined) => void {
+): WorkBuddyBodyReportHandle {
   /**
-   * Two independent idempotence guards, kept redundant on purpose.
-   *
-   * `done` avoids a second disk read within one handle's lifetime; the
-   * "already annotated" check inside the loop catches the OTHER case — a second
-   * handle for the same body, which is what a failover retry produces (it opens
-   * its own stream, and therefore its own handle). Either alone is enough for
-   * the common path, so removing just one is not observable behaviourally;
-   * removing BOTH is, and `tests/issue59-body-report.spec.ts` pins that.
+   * Independent idempotence guards: usage and response-stream counts arrive at
+   * different times and either may be absent. A second handle for the same body
+   * (failover/retry) is caught by the per-field "already annotated" checks in
+   * the rewrite loop; these guards only avoid a second disk read in this handle.
    */
-  let done = false
-  return usage => {
-    if (usage === undefined || done) return
-    done = true
+  let usageDone = false
+  let streamDone = false
+  return (usage, stream) => {
+    if ((usage === undefined || usageDone) && (stream === undefined || streamDone)) return
+    if (usage !== undefined) usageDone = true
+    if (stream !== undefined) streamDone = true
     const file = join(directory, `${report.region}.jsonl`)
     void (async () => {
       try {
@@ -635,12 +701,18 @@ function attachUsage(
               if (parsed['region'] !== report.region) continue
               if (parsed['bodyBytes'] !== report.bodyBytes) continue
               if (parsed['messageCount'] !== report.messageCount) continue
-              // Already annotated: leave it alone. This is the guard that makes
-              // "first measurement wins" hold when a SECOND handle exists for
-              // the same body (a failover retry starts a fresh stream); `done`
-              // above only saves a disk read within one handle's lifetime.
-              if (parsed['promptTokens'] !== undefined) return
-              lines[index] = JSON.stringify({ ...parsed, ...usage })
+              const next: Record<string, unknown> = { ...parsed }
+              let changed = false
+              if (usage !== undefined && parsed['promptTokens'] === undefined) {
+                Object.assign(next, usage)
+                changed = true
+              }
+              if (stream !== undefined && parsed['reasoningResponse'] === undefined) {
+                next['reasoningResponse'] = stream
+                changed = true
+              }
+              if (!changed) return
+              lines[index] = JSON.stringify(next)
               const rewritten = lines.join('\n')
               await handle.write(rewritten, contentStart, 'utf8')
               await handle.truncate(contentStart + Buffer.byteLength(rewritten, 'utf8'))

@@ -13,11 +13,12 @@ Ported files:
 
 ```
 at-rest.ts auth.ts body-report.ts busy.ts catalog.ts cn-gateway.ts
-credit-timing.ts device-id.ts device-profile.ts device-salt.ts
-device-token.ts dsml-recovery.ts host-environment.ts host-peers.ts
-image-gen.ts loopback.ts native-modality.ts off-thinking.ts promo.ts
-queue.ts shim.ts temp-files.ts turing-sdk.ts upstream.ts video-gen.ts
-windows-acl.ts
+credential-owner.ts credit-timing.ts device-id.ts device-profile.ts
+device-salt.ts device-token.ts dsml-recovery.ts host-environment.ts
+host-peers.ts image-gen.ts loopback.ts native-fs.ts native-modality.ts
+off-thinking.ts private-data.ts probe.ts promo.ts queue.ts shim.ts
+temp-files.ts turing-sdk.ts turn-credit-capture.ts upstream.ts
+video-gen.ts windows-acl.ts
 ```
 
 Not ported: `adapter.ts`, `index.ts`, `web-status.ts`, `channel-continue.ts`, and `src/client/**` (DSH/pi-ai specific).
@@ -40,7 +41,7 @@ Where the code comes from:
 - `dsml-recovery.ts`: TypeScript port of `src/codebuddy_proxy/dsml_parser.py` from `hawklithm/workbuddy2api` (tag scanner, ignored-region handling, parameter parser, streaming buffer).
 - `upstream.ts`: WorkBuddy upstream wire behavior (`copilot.tencent.com`) referenced from `Sliverkiss/workbuddy2api`.
 
-Changes made in this project: import paths and TypeScript build settings were adjusted to compile and run in OpenCode. `src/vendor/shim.ts` has one local extension: optional `port` and `token` fields on `WorkBuddyShimOptions`, which allow a fixed loopback endpoint for other agents; if the fixed port cannot be bound, the shim falls back to a random loopback port. `src/vendor/auth.ts` ports upstream issue #397: WorkBuddy 5.13+ stores its live auth file in `~/.workbuddy/auth`, probed before the legacy directories. The prebuilt `dist/index.js` bundles these files.
+Changes made in this project: import paths and TypeScript build settings were adjusted to compile and run in OpenCode. `src/vendor/shim.ts` has one local extension: optional `port` and `token` fields on `WorkBuddyShimOptions`, which allow a fixed loopback endpoint for other agents; if the fixed port cannot be bound, the shim falls back to a random loopback port. `src/vendor/auth.ts` includes upstream issue #397: WorkBuddy 5.13+ stores its live auth file in `~/.workbuddy/auth`, probed before the legacy directories. `src/vendor/turn-credit-capture.ts` replaces its DSH `StreamChunk` type import with a local structural type (this port has no DSH dependency). The prebuilt `dist/index.js` bundles these files.
 
 ## MIT License
 
