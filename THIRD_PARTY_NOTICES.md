@@ -40,7 +40,7 @@ Where the code comes from:
 - `dsml-recovery.ts`: TypeScript port of `src/codebuddy_proxy/dsml_parser.py` from `hawklithm/workbuddy2api` (tag scanner, ignored-region handling, parameter parser, streaming buffer).
 - `upstream.ts`: WorkBuddy upstream wire behavior (`copilot.tencent.com`) referenced from `Sliverkiss/workbuddy2api`.
 
-Changes made in this project: import paths and TypeScript build settings were adjusted to compile and run in OpenCode. `src/vendor/shim.ts` has one local extension: optional `port` and `token` fields on `WorkBuddyShimOptions`, which allow a fixed loopback endpoint for other agents; if the fixed port cannot be bound, the shim falls back to a random loopback port. The prebuilt `dist/index.js` bundles these files.
+Changes made in this project: import paths and TypeScript build settings were adjusted to compile and run in OpenCode. `src/vendor/shim.ts` has one local extension: optional `port` and `token` fields on `WorkBuddyShimOptions`, which allow a fixed loopback endpoint for other agents; if the fixed port cannot be bound, the shim falls back to a random loopback port. `src/vendor/auth.ts` ports upstream issue #397: WorkBuddy 5.13+ stores its live auth file in `~/.workbuddy/auth`, probed before the legacy directories. The prebuilt `dist/index.js` bundles these files.
 
 ## MIT License
 

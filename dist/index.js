@@ -4990,12 +4990,17 @@ var VAULT_FORMAT_VERSION = 1;
 var OPENHARMONY_USER_HOME = "/storage/Users/currentUser";
 function defaultDesktopAuthDirs(platform = process.platform, home = homedir4(), env = process.env, host = resolveHostEnvironment({ platform, env })) {
   if (platform === "darwin") {
-    return [posix2.join(home, "Library", "Application Support", "CodeBuddyExtension", "Data", "Public", "auth")];
+    return [
+      posix2.join(home, ".workbuddy", "auth"),
+      posix2.join(home, "Library", "Application Support", "CodeBuddyExtension", "Data", "Public", "auth")
+    ];
   }
   if (platform === "win32") {
     const local = nonEmptyEnv(env["LOCALAPPDATA"]) ?? join8(home, "AppData", "Local");
     const roaming = nonEmptyEnv(env["APPDATA"]) ?? join8(home, "AppData", "Roaming");
     return [
+      // 5.13.0+ live location; must precede the copied legacy directories.
+      join8(home, ".workbuddy", "auth"),
       join8(local, "CodeBuddyExtension", "Data", "Public", "auth"),
       join8(roaming, "CodeBuddyExtension", "Data", "Public", "auth")
     ];
